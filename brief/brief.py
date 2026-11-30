@@ -25,6 +25,8 @@ import warnings
 
 # urllib3 warns about SOCKS when a proxy variable is set; it doesn't matter here
 warnings.filterwarnings("ignore", message=".*SOCKS support.*")
+import logging
+logging.getLogger("trafilatura").setLevel(logging.ERROR)  # "discarding data" noise
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "servers"))
