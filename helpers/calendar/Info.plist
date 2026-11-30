@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key>
+  <string>com.local-ai.calendar</string>
+  <key>CFBundleName</key>
+  <string>local-ai-calendar</string>
+  <key>CFBundleVersion</key>
+  <string>1</string>
+  <key>NSCalendarsUsageDescription</key>
+  <string>Reads today's events for your morning brief. Read-only; nothing leaves your Mac.</string>
+  <key>NSCalendarsFullAccessUsageDescription</key>
+  <string>Reads today's events for your morning brief. Read-only; nothing leaves your Mac.</string>
+</dict>
+</plist>

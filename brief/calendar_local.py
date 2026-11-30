@@ -1,7 +1,8 @@
-"""Today's events from the Mac's Calendar app (EventKit), read-only and fully local.
+"""Today's events from the Mac's Calendar app (EventKit, via a small Swift helper), read-only and fully local.
 
 Works with any account added in System Settings > Internet Accounts (e.g. your work
-Google calendar). No tokens or API keys: macOS asks once for Calendar access.
+Google calendar). No tokens or API keys: macOS asks once to let local-ai-calendar
+(a tiny Swift helper, helpers/calendar) read your calendars.
 
   python calendar_local.py          print today's and tomorrow's first events (test)
 """
@@ -10,8 +11,8 @@ from __future__ import annotations
 import datetime as dt
 import os
 import sys
-import threading
-import time
+import json
+import subprocess
 from pathlib import Path
 
 HOME = Path(os.environ.get("LOCAL_AI_HOME", Path.home() / ".local-ai")).expanduser()
@@ -30,72 +31,44 @@ def _settings() -> dict:
     return out
 
 
-def _grant(store, ek) -> tuple[bool, str]:
-    status = ek.EKEventStore.authorizationStatusForEntityType_(ek.EKEntityTypeEvent)
-    if status == 3:  # authorized / full access
-        return True, ""
-    if status in (1, 2, 4):  # restricted, denied, write-only
-        return False, ("Calendar access is off. Turn it on in System Settings > Privacy & Security > "
-                       "Calendars for python (or Terminal).")
-    import Foundation
-
-    done, res = threading.Event(), {}
-
-    def cb(granted, err):
-        res["ok"] = bool(granted)
-        done.set()
-
-    if hasattr(store, "requestFullAccessToEventsWithCompletion_"):
-        store.requestFullAccessToEventsWithCompletion_(cb)
-    else:
-        store.requestAccessToEntityType_completion_(ek.EKEntityTypeEvent, cb)
-    end = time.time() + 120
-    while not done.is_set() and time.time() < end:
-        Foundation.NSRunLoop.currentRunLoop().runUntilDate_(
-            Foundation.NSDate.dateWithTimeIntervalSinceNow_(0.2))
-    return (True, "") if res.get("ok") else (False, "Calendar access was not granted.")
+HELPER = HOME / "bin" / "local-ai-calendar"  # built by scripts/build-calendar-helper.sh
 
 
 def events(day: dt.date, days: int = 1) -> tuple[list[dict] | None, str]:
-    """Events from `day` for `days` days. Returns (events, problem)."""
+    """Events from `day` for `days` days. Returns (events, problem).
+    Uses a tiny signed Swift helper: plain python can't get a Calendar permission prompt."""
     if sys.platform != "darwin":
         return None, "Calendar is only available on the Mac."
-    try:
-        import EventKit as ek
-        import Foundation
-    except ImportError:
-        return None, "pyobjc EventKit missing (run ./setup.sh)."
-    store = ek.EKEventStore.alloc().init()
-    ok, why = _grant(store, ek)
-    if not ok:
-        return None, why
-    store = ek.EKEventStore.alloc().init()  # fresh store sees calendars after a new grant
-    s = _settings()
-    include = {x.strip() for x in s.get("BRIEF_CALENDARS", "").split(",") if x.strip()}
-    cals = [c for c in store.calendarsForEntityType_(ek.EKEntityTypeEvent)
-            if c.title() not in DEFAULT_EXCLUDE and (not include or c.title() in include)]
-    if not cals:
-        return [], ""
+    if not HELPER.exists():
+        return None, "Calendar reader not built yet: run scripts/build-calendar-helper.sh"
     start = dt.datetime.combine(day, dt.time()).astimezone()
     end = start + dt.timedelta(days=days)
-    pred = store.predicateForEventsWithStartDate_endDate_calendars_(
-        Foundation.NSDate.dateWithTimeIntervalSince1970_(start.timestamp()),
-        Foundation.NSDate.dateWithTimeIntervalSince1970_(end.timestamp()), cals)
+    try:
+        r = subprocess.run([str(HELPER), str(int(start.timestamp())), str(int(end.timestamp()))],
+                           capture_output=True, text=True, timeout=180)
+    except subprocess.TimeoutExpired:
+        return None, "Calendar took too long to answer."
+    if r.returncode == 2:
+        return None, ("Calendar access is off. Turn on local-ai-calendar in System Settings > "
+                      "Privacy & Security > Calendars, then run scripts/brief.sh calendar.")
+    if r.returncode != 0:
+        return None, f"Calendar could not be read: {r.stderr.strip()[:160]}"
+    s = _settings()
+    include = {x.strip() for x in s.get("BRIEF_CALENDARS", "").split(",") if x.strip()}
     out = []
-    for e in store.eventsMatchingPredicate_(pred) or []:
-        if e.status() == 3:  # cancelled
+    for e in json.loads(r.stdout or "[]"):
+        if e["calendar"] in DEFAULT_EXCLUDE or (include and e["calendar"] not in include):
             continue
-        mine = [a for a in (e.attendees() or []) if a.isCurrentUser()]
-        if mine and mine[0].participantStatus() == 3:  # you declined
+        if e["status"] == 3 or e["me"] == 3:  # cancelled, or you declined
             continue
         out.append({
-            "title": str(e.title() or "(no title)"),
-            "start": dt.datetime.fromtimestamp(e.startDate().timeIntervalSince1970()).astimezone(),
-            "end": dt.datetime.fromtimestamp(e.endDate().timeIntervalSince1970()).astimezone(),
-            "all_day": bool(e.isAllDay()),
-            "location": str(e.location() or ""),
-            "calendar": str(e.calendar().title()),
-            "tentative": bool(mine and mine[0].participantStatus() in (1, 4)),  # unknown / tentative
+            "title": e["title"] or "(no title)",
+            "start": dt.datetime.fromtimestamp(e["start"]).astimezone(),
+            "end": dt.datetime.fromtimestamp(e["end"]).astimezone(),
+            "all_day": bool(e["all_day"]),
+            "location": e["location"],
+            "calendar": e["calendar"],
+            "tentative": e["me"] in (1, 4),  # pending or tentative
         })
     out.sort(key=lambda x: (not x["all_day"], x["start"]))
     return out, ""
