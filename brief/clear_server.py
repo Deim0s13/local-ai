@@ -169,8 +169,11 @@ def act(action: str, date: str, group: str, key: str) -> tuple[int, dict]:
     with LOCK:
         if action == "clear":
             moved, why = trash(g["items"])
-            if moved:
-                g["state"], g["moved"] = "cleared", moved
+            gone_only = bool(why) and all("no longer there" in w for w in why.split("; "))
+            if moved or gone_only:  # gone_only: an earlier try already moved them
+                g["state"], g["moved"] = "cleared", max(moved, g["moved"]) or len(g["items"])
+                if gone_only and not moved:
+                    why = ""
         elif action == "undo":
             moved, why = untrash(g["items"])
             if moved:
@@ -180,7 +183,8 @@ def act(action: str, date: str, group: str, key: str) -> tuple[int, dict]:
         f.write_text(json.dumps(data))
     if why and not moved:
         return 502, {"error": why}
-    return 200, {"state": g["state"], "count": len(g["items"]), "moved": moved, "note": why}
+    return 200, {"state": g["state"], "count": len(g["items"]),
+                 "moved": g["moved"] if g["state"] == "cleared" else moved, "note": why}
 
 
 # ---------------------------------------------------------------- server
