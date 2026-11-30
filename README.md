@@ -104,7 +104,28 @@ scripts/brief.sh last     # print it in Terminal
 
 Briefs are saved as `~/.local-ai/briefs/notes/<date>.md` (kept) and are added to your document search, so you can ask Jan things like "what was in the news about Red Hat last week?". Day pages older than 30 days are deleted; the Markdown copies stay. Edit feeds and sections in `config/brief.json`. Calendar and email come later.
 
+## Memory (Phase 5)
 
+Patrick remembers you in two ways, both on your Mac in `~/.local-ai/memory/`:
+
+- **Facts you tell it.** Say "remember that I prefer UK spelling" in Jan or OpenCode and it calls `remember`. A new fact that says nearly the same thing as an old one replaces it, so updated preferences win. Saved facts are added to Jan's instructions and OpenCode's at the next sync, and `recall` finds them straight away. Anything that looks like a password or key is refused.
+- **Past conversations.** At 18:00 on weekdays, new and changed Jan threads and OpenCode sessions are imported (text only, no tool output). Ask "what did we decide about the AIOps demo last week?" and it calls `recall`.
+
+| Server | Tools |
+|---|---|
+| `memory` | `remember`, `recall`, `forget`, `list_memories` |
+
+```sh
+scripts/memory.sh import          # import chats now (first run takes a few minutes)
+scripts/memory.sh list            # what it remembers, with ids
+scripts/memory.sh add Prefers short answers with a recommendation first
+scripts/memory.sh forget 12
+scripts/memory.sh search AIOps demo
+```
+
+Quit and reopen Jan after setup so it loads the memory tools. No fine-tuning is involved; if retrieval ever falls short, a LoRA can come later.
+
+## Security
 
 This repo is public. It holds code and config templates only.
 

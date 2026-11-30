@@ -101,6 +101,15 @@ launchctl bootout "gui/$(id -u)" "$PLIST" 2>/dev/null || true
 launchctl bootstrap "gui/$(id -u)" "$PLIST"
 echo "Loaded. Saving about-me.md now updates Jan automatically."
 
+step "Long-term memory (facts you tell it + past Jan and OpenCode chats)"
+mkdir -p "$LOCAL_AI_HOME/memory"
+"$PY" "$REPO/servers/memory_server.py" notes >/dev/null && echo "Memory store ready in $LOCAL_AI_HOME/memory"
+PLIST="$HOME/Library/LaunchAgents/com.local-ai.memory-import.plist"
+sed -e "s|__REPO__|$REPO|g" -e "s|__HOME__|$LOCAL_AI_HOME|g" "$REPO/launchd/com.local-ai.memory-import.plist" >"$PLIST"
+launchctl bootout "gui/$(id -u)" "$PLIST" 2>/dev/null || true
+launchctl bootstrap "gui/$(id -u)" "$PLIST"
+echo "Loaded. Chats are imported at 18:00 on weekdays (log: $LOCAL_AI_HOME/logs/memory.log)"
+
 step "Daily brew update + upgrade --greedy at 09:30"
 PLIST="$HOME/Library/LaunchAgents/com.local-ai.brew-daily.plist"
 sed "s|__REPO__|$REPO|g" "$REPO/launchd/com.local-ai.brew-daily.plist" >"$PLIST"

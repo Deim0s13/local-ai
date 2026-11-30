@@ -6,7 +6,7 @@
   "share": "disabled",
   "snapshot": true,
   "enabled_providers": ["local"],
-  "instructions": ["__LOCAL_AI_HOME__/profile/about-me.md", "__REPO__/templates/tool-guidance.md"],
+  "instructions": ["__LOCAL_AI_HOME__/profile/about-me.md", "__REPO__/templates/tool-guidance.md", "__LOCAL_AI_HOME__/memory/notes.md"],
   "provider": {
     "local": {
       "npm": "@ai-sdk/openai-compatible",
@@ -53,6 +53,10 @@
     "websearch": "deny",
     "research_*": "allow",
     "docs_*": "allow",
+    "memory_recall": "allow",
+    "memory_list_memories": "allow",
+    "memory_remember": "allow",
+    "memory_forget": "ask",
     "external_directory": "ask",
     "doom_loop": "ask"
   },
@@ -65,6 +69,11 @@
     "docs": {
       "type": "local",
       "command": ["__PY__", "__REPO__/servers/docs_server.py"],
+      "enabled": true
+    },
+    "memory": {
+      "type": "local",
+      "command": ["__PY__", "__REPO__/servers/memory_server.py"],
       "enabled": true
     }
   },
