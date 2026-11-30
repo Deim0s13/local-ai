@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Your local models, and switching them with undo. Picks live in ~/.local-ai/models.json.
-#   scripts/models.sh show
+#   scripts/models.sh show                  (also shows what OpenCode uses)
 #   scripts/models.sh switch code <repo>    e.g. mlx-community/KAT-Coder-V2.5-Dev-OptiQ-4bit
 #   scripts/models.sh switch chat <repo>
 #   scripts/models.sh undo code|chat

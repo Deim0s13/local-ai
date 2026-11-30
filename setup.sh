@@ -82,6 +82,8 @@ CFG="$HOME/.config/opencode/opencode.json"
 [[ -f "$CFG" ]] && cp "$CFG" "$CFG.bak.$(date +%Y%m%d%H%M%S)" && echo "Backed up existing config"
 sed -e "s|__CODE_MODEL__|$CODE_MODEL|g" \
     -e "s|__CHAT_MODEL__|$CHAT_MODEL|g" \
+    -e "s|__CODE_LABEL__|${CODE_MODEL##*--}|g" \
+    -e "s|__CHAT_LABEL__|${CHAT_MODEL##*--}|g" \
     -e "s|__LOCAL_AI_HOME__|$LOCAL_AI_HOME|g" \
     -e "s|__PY__|$PY|g" \
     -e "s|__REPO__|$REPO|g" \

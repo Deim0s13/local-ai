@@ -18,11 +18,11 @@
       },
       "models": {
         "__CODE_MODEL__": {
-          "name": "Coding model",
+          "name": "Coding: __CODE_LABEL__",
           "limit": { "context": 65536, "output": 8192 }
         },
         "__CHAT_MODEL__": {
-          "name": "Chat model",
+          "name": "Chat: __CHAT_LABEL__",
           "limit": { "context": 65536, "output": 8192 }
         }
       }
