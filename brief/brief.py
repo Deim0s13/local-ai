@@ -1,7 +1,7 @@
 """Morning brief: news, summarised by your local chat model, plus brew items.
 
   python brief.py run [--force]   build today's brief now (--force rebuilds it)
-  python brief.py auto            what launchd calls at 09:30 (skips if today's exists,
+  python brief.py auto            what launchd calls at 09:00 (skips if today's exists,
                                   and skips Saturday and Sunday)
 
 Writes, outside the repo:

@@ -110,7 +110,7 @@ launchctl bootout "gui/$(id -u)" "$PLIST" 2>/dev/null || true
 launchctl bootstrap "gui/$(id -u)" "$PLIST"
 echo "Loaded. Chats are imported at 18:00 on weekdays (log: $LOCAL_AI_HOME/logs/memory.log)"
 
-step "Daily brew update + upgrade --greedy at 09:30"
+step "Daily brew update + upgrade --greedy at 08:45"
 PLIST="$HOME/Library/LaunchAgents/com.local-ai.brew-daily.plist"
 sed "s|__REPO__|$REPO|g" "$REPO/launchd/com.local-ai.brew-daily.plist" >"$PLIST"
 launchctl bootout "gui/$(id -u)" "$PLIST" 2>/dev/null || true
@@ -124,7 +124,7 @@ launchctl bootout "gui/$(id -u)" "$PLIST" 2>/dev/null || true
 launchctl bootstrap "gui/$(id -u)" "$PLIST"
 echo "Loaded. Scorecards: $LOCAL_AI_HOME/evals/<month>/scorecard.md"
 
-step "Morning brief at 09:30 (news + anything brew needs from you)"
+step "Morning brief at 09:00 (news + anything brew needs from you)"
 "$REPO/scripts/build-calendar-helper.sh" || echo "WARN calendar reader not built; the brief will skip your calendar"
 command -v terminal-notifier >/dev/null || brew install terminal-notifier
 PLIST="$HOME/Library/LaunchAgents/com.local-ai.morning-brief.plist"
