@@ -133,7 +133,20 @@ def short_label(name: str) -> str:
 
 
 # ---------------------------------------------------------------- page
-def render_page(md: str, title: str, nav, news_names: list[str], icon: str) -> str:
+def clear_bar(name: str, clear: dict | None) -> str:
+    """Move to Trash bar for a newsletter tab. The JS fills in the live state."""
+    n = (clear or {}).get("groups", {}).get(name, 0)
+    if not n:
+        return ""
+    a = lambda v: html.escape(str(v), quote=True)
+    s = "s" if n != 1 else ""
+    return (f'<div class="clean" data-group="{a(name)}" data-date="{a(clear["date"])}" data-key="{a(clear["key"])}" '
+            f'data-port="{a(clear["port"])}" data-n="{n}"><p><span class="msg">Done with today\'s {n} {a(name)} '
+            f'email{s}?</span><small>Moves only these {n} to Trash in your mailbox. Flagged emails are kept, and you '
+            f'can restore them from Trash.</small></p><button class="cbtn" type="button">Move {n} to Trash</button></div>')
+
+
+def render_page(md: str, title: str, nav, news_names: list[str], icon: str, clear: dict | None = None) -> str:
     heading, secs = split(md)
     by = dict(secs)
     date = heading.replace("Morning brief:", "").strip()
@@ -178,7 +191,8 @@ def render_page(md: str, title: str, nav, news_names: list[str], icon: str) -> s
         for name, body in subs:
             cnt = str(len(re.findall(r"^- ", body, re.M))) if name == "Sent to you" else ""
             m = re.search(r"\((\d+) emails?\)", name)
-            items.append((short_label(name), cnt or (m.group(1) if m else ""), blocks(body)))
+            label = short_label(name)
+            items.append((label, cnt or (m.group(1) if m else ""), clear_bar(label, clear) + blocks(body)))
         inner = (f"<p class=lead>{inline(intro)}</p>" if intro else "") + tabs("mail", items)
         left.append(card("mail", "Email", inner if subs else blocks(mail)))
 
@@ -211,7 +225,7 @@ def render_page(md: str, title: str, nav, news_names: list[str], icon: str) -> s
 """
 
 
-JS = """
+JS = r"""
 document.querySelectorAll('.tab').forEach(b => b.addEventListener('click', () => {
   const g = b.dataset.g, i = b.dataset.i;
   document.querySelectorAll('[data-g="' + g + '"]').forEach(e => e.classList.toggle('on', e.dataset.i === i));
@@ -221,6 +235,40 @@ document.querySelectorAll('.tabs').forEach(t => {
   const first = t.querySelector('.tab'); if (!first) return;
   let i = null; try { i = localStorage.getItem('tab-' + first.dataset.g); } catch (e) {}
   const b = i !== null && t.querySelector('[data-i="' + i + '"]'); if (b && first.dataset.g === 'news') b.click();
+});
+// Move to Trash for newsletter tabs: works on the live page (http://127.0.0.1:<port>/)
+document.querySelectorAll('.clean').forEach(bar => {
+  const d = bar.dataset, btn = bar.querySelector('button'), msg = bar.querySelector('.msg'), small = bar.querySelector('small');
+  const live = location.protocol === 'http:' && location.port === d.port;
+  if (!live) {
+    const path = /latest\.html$/.test(location.pathname) ? '' : 'pages/' + location.pathname.split('/').pop();
+    msg.textContent = 'Want to clear these ' + d.n + ' emails?';
+    small.textContent = 'The button works on the live page, which needs the brief helper running.';
+    const a = document.createElement('a'); a.className = 'cbtn ghost'; a.textContent = 'Open live page';
+    a.href = 'http://127.0.0.1:' + d.port + '/' + path; btn.replaceWith(a); return;
+  }
+  const hint = small.textContent;
+  const call = action => fetch('/api/' + action, {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({date: d.date, group: d.group, key: d.key})}).then(r => r.json());
+  const show = s => {
+    btn.disabled = false;
+    if (s.error) { msg.textContent = 'That didn\'t work.'; small.textContent = s.error; btn.textContent = 'Try again'; btn.dataset.a = s.state === 'cleared' ? 'undo' : 'clear'; return; }
+    if (s.state === 'cleared') {
+      msg.textContent = 'Moved ' + s.moved + ' ' + d.group + ' email' + (s.moved === 1 ? '' : 's') + ' to Trash.';
+      small.textContent = 'They leave Mimestream on its next sync. The summary stays here.';
+      btn.textContent = 'Undo'; btn.className = 'cbtn ghost'; btn.dataset.a = 'undo';
+    } else {
+      msg.textContent = 'Done with today\'s ' + s.count + ' ' + d.group + ' email' + (s.count === 1 ? '' : 's') + '?';
+      small.textContent = s.note || hint;
+      btn.textContent = 'Move ' + s.count + ' to Trash'; btn.className = 'cbtn'; btn.dataset.a = 'clear';
+    }
+  };
+  btn.dataset.a = 'clear';
+  call('status').then(show).catch(() => {});
+  btn.addEventListener('click', () => {
+    btn.disabled = true; btn.textContent = 'Working...';
+    call(btn.dataset.a).then(show).catch(() => show({error: 'The brief helper is not answering.'}));
+  });
 });
 // a pinned tab picks up a new brief when you come back to it
 const loaded = Date.now();
@@ -287,5 +335,11 @@ color:var(--accent);font-size:12px;font-weight:700;text-align:center}
 th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);white-space:nowrap}th{color:var(--muted)}
 pre{background:var(--bg);border:1px solid var(--line);padding:10px 12px;border-radius:8px;overflow-x:auto;font-size:13px}
 code{font-size:13px}
+.clean{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:10px 12px;margin:0 0 12px;border:1px solid var(--line);
+border-radius:10px;background:var(--accent-soft)}
+.clean p{margin:0;flex:1;min-width:180px;font-size:14px}.clean small{display:block;color:var(--muted);font-size:12px}
+.cbtn{border:1px solid var(--accent);border-radius:8px;padding:8px 14px;font:600 14px/1.2 inherit;font-family:inherit;
+background:var(--accent);color:#fff;cursor:pointer;text-decoration:none;white-space:nowrap}
+.cbtn.ghost{background:transparent;color:var(--accent)}.cbtn:disabled{opacity:.6;cursor:default}
 footer{color:var(--muted);font-size:13px;margin-top:22px;text-align:center}
 """
