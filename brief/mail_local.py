@@ -29,7 +29,14 @@ on run argv
   set out to ""
   tell application "Mail"
     repeat with acc in accounts
-      if enabled of acc and (wanted is "" or wanted contains ("," & (name of acc) & ",")) then
+      set ok to (wanted is "")
+      if not ok then
+        if wanted contains ("," & (name of acc) & ",") then set ok to true
+        repeat with addr in (email addresses of acc)
+          if wanted contains ("," & (contents of addr) & ",") then set ok to true
+        end repeat
+      end if
+      if enabled of acc and ok then
         set mb to missing value
         repeat with nm in {"INBOX", "Inbox"}
           try
@@ -81,7 +88,8 @@ def fetch(hours: int = 24, max_body: int = 700, sync_wait: int = 60) -> tuple[li
         started = True
         time.sleep(sync_wait)
     accounts = _settings().get("BRIEF_MAIL_ACCOUNTS", "")
-    wanted = f",{accounts}," if accounts else ""
+    # allow-list by account name or email address, e.g. BRIEF_MAIL_ACCOUNTS="you@work.com"
+    wanted = "," + ",".join(a.strip() for a in accounts.split(",") if a.strip()) + "," if accounts else ""
     try:
         r = subprocess.run(["/usr/bin/osascript", "-e", SCRIPT, str(hours), str(max_body), wanted],
                            capture_output=True, text=True, timeout=300)
@@ -123,6 +131,8 @@ if __name__ == "__main__":
     if msgs is None:
         print(why)
         sys.exit(1)
+    accts = _settings().get("BRIEF_MAIL_ACCOUNTS", "") or "all accounts (set BRIEF_MAIL_ACCOUNTS to limit)"
+    print(f"Reading: {accts}")
     print(f"{len(msgs)} unread or flagged in the last 24 h")
     for m in msgs[:20]:
         flag = "F" if m["flagged"] else " "
