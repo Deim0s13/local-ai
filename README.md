@@ -65,12 +65,17 @@ Then ask Jan or OpenCode things like "search the web for the latest OpenShift AI
 
 ## Monthly model scout (Phase 3)
 
-Once a month the scout looks for new open-weight MLX models (mlx-community, lmstudio-community and unsloth) that fit in 30 GB. It tests up to three of them against your champions on a 20-task set (`evals/tasks.json`):
+Once a month the scout looks for new open-weight MLX models (mlx-community, lmstudio-community and unsloth) that fit in 30 GB. It tests up to three of them against your champions on a 40-task set (`evals/tasks.json`):
 
 - coding: 8 tasks checked by unit tests
-- research: 4 tasks that answer from a given passage
+- reasoning: 7 puzzles and calculations with one right answer (times, time zones, percentages, scheduling)
+- knowledge: 6 factual questions
+- research: 6 tasks that answer from passages, including two conflicting sources and a three-note synthesis
+- tools: 5 tasks where it must pick the right tool (web search, fetch a page, remember) with the right arguments, or answer without one
 - Red Hat and architecture writing: 6 tasks checked by a rubric plus a judge score from the chat champion
 - format: 2 tasks checking exact output shape
+
+The **coding** score picks your coding model. The **all-round** score (the average of reasoning, knowledge, research, tools and writing) picks your chat model, because that one has to handle any question you throw at it. When the test set changes, models tested before get tested again.
 
 It records quality, speed and memory in `~/.local-ai/evals/<month>/scorecard.md`. The results show up in the next morning brief. You get a notification only when a challenger clearly wins; it never switches models by itself. Challengers that lose are deleted again, to save disk.
 

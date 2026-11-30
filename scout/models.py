@@ -131,10 +131,11 @@ def _opencode(code: str, chat: str) -> str:
     cfg["model"] = f"local/{code}"
     cfg["small_model"] = f"local/{code}"
     models = cfg.setdefault("provider", {}).setdefault("local", {}).setdefault("models", {})
-    keep = {code: {"name": "Coding model", "limit": models.get(code, {}).get("limit", LIMIT)},
-            chat: {"name": "Chat model", "limit": models.get(chat, {}).get("limit", LIMIT)}}
+    short = lambda mid: mid.split("--")[-1]  # OpenCode shows this name in its model picker
+    keep = {code: {"name": f"Coding: {short(code)}", "limit": models.get(code, {}).get("limit", LIMIT)},
+            chat: {"name": f"Chat: {short(chat)}", "limit": models.get(chat, {}).get("limit", LIMIT)}}
     if code == chat:
-        keep = {code: {"name": "Coding and chat model", "limit": keep[code]["limit"]}}
+        keep = {code: {"name": f"Coding and chat: {short(code)}", "limit": keep[code]["limit"]}}
     cfg["provider"]["local"]["models"] = keep
     tmp = OPENCODE.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(cfg, indent=2) + "\n")
@@ -182,8 +183,18 @@ def undo(role: str) -> tuple[bool, str]:
 def main(argv: list[str]) -> int:
     cmd = argv[0] if argv else "show"
     if cmd == "show":
-        for r, repo in current().items():
+        now = current()
+        for r, repo in now.items():
             print(f"{r:5} {repo}  (oMLX id {omlx_id(repo)})")
+        try:  # what OpenCode actually uses, and refresh its labels to show real model names
+            cfg = json.loads(OPENCODE.read_text())
+            print(f"OpenCode main model: {cfg.get('model', '?').removeprefix('local/')}")
+            names = [m.get("name", "") for m in cfg["provider"]["local"]["models"].values()]
+            if not any(n.startswith("Coding:") or n.startswith("Coding and chat:") for n in names):
+                _opencode(omlx_id(now["code"]), omlx_id(now["chat"]))
+                print("Updated OpenCode's model labels to show the real names (restart OpenCode)")
+        except (OSError, ValueError, KeyError):
+            pass
         return 0
     if cmd == "switch" and len(argv) == 3:
         ok, msg = switch(argv[1], argv[2])

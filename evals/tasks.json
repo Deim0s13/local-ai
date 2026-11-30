@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "tasks": [
     {
       "id": "parse-duration",
@@ -304,6 +304,576 @@
       "check": {
         "type": "exact_bullets",
         "count": 3
+      }
+    },
+    {
+      "id": "time-add",
+      "category": "reasoning",
+      "prompt": "A train leaves at 09:47 and the trip takes 2 hours 38 minutes. What time does it arrive (24-hour clock)?\n\nShow brief working if you like, then end with a final line 'Answer: <answer>'.",
+      "check": {
+        "type": "final_answer",
+        "answers": [
+          [
+            "12:25"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "memory-budget",
+      "category": "reasoning",
+      "prompt": "A laptop has 48 GB of memory. One model uses 21.1 GB, the operating system and apps use 9 GB, and I want to keep 25% of the total free as headroom. How many GB are left for a second model?\n\nShow brief working if you like, then end with a final line 'Answer: <answer>'.",
+      "check": {
+        "type": "final_answer",
+        "answers": [
+          [
+            "5.9"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "pets-logic",
+      "category": "reasoning",
+      "prompt": "Ana, Ben and Cai each own exactly one pet: a cat, a dog or a fish. Ana does not own the dog. Ben owns neither the dog nor the fish. Who owns the dog?\n\nShow brief working if you like, then end with a final line 'Answer: <answer>'.",
+      "check": {
+        "type": "final_answer",
+        "answers": [
+          [
+            "cai"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "percent-net",
+      "category": "reasoning",
+      "prompt": "A price rises by 20% and then falls by 20%. What is the net change, in percent?\n\nShow brief working if you like, then end with a final line 'Answer: <answer>'.",
+      "check": {
+        "type": "final_answer",
+        "answers": [
+          [
+            "-4",
+            "4%decrease",
+            "down4",
+            "minus4",
+            "\u22124"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "bat-ball",
+      "category": "reasoning",
+      "prompt": "A bat and a ball cost $1.10 in total. The bat costs $1.00 more than the ball. How much does the ball cost, in cents?\n\nShow brief working if you like, then end with a final line 'Answer: <answer>'.",
+      "check": {
+        "type": "final_answer",
+        "answers": [
+          [
+            "5cents",
+            "5c",
+            "5",
+            "0.05"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "timezones",
+      "category": "reasoning",
+      "prompt": "It is 09:00 on Tuesday in Auckland (NZDT, UTC+13). What time and day is it in London (GMT, UTC+0)?\n\nShow brief working if you like, then end with a final line 'Answer: <answer>'.",
+      "check": {
+        "type": "final_answer",
+        "answers": [
+          [
+            "20:00",
+            "8pm",
+            "8:00pm"
+          ],
+          [
+            "monday"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "schedule",
+      "category": "reasoning",
+      "prompt": "Tasks A (3 days), B (5 days) and C (2 days) must run one after another. Task D (6 days) can run at the same time as A and B, and C needs D finished first. What is the shortest total duration in days?\n\nShow brief working if you like, then end with a final line 'Answer: <answer>'.",
+      "check": {
+        "type": "final_answer",
+        "answers": [
+          [
+            "10"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "element-74",
+      "category": "knowledge",
+      "prompt": "Which chemical element has atomic number 74?",
+      "check": {
+        "type": "must_include",
+        "terms": [
+          "tungsten"
+        ]
+      }
+    },
+    {
+      "id": "waitangi",
+      "category": "knowledge",
+      "prompt": "In what year was the Treaty of Waitangi first signed?",
+      "check": {
+        "type": "must_include",
+        "terms": [
+          "1840"
+        ]
+      }
+    },
+    {
+      "id": "kuhn",
+      "category": "knowledge",
+      "prompt": "Who wrote 'The Structure of Scientific Revolutions', and which term did it popularise?",
+      "check": {
+        "type": "must_include",
+        "terms": [
+          "Kuhn",
+          "paradigm"
+        ]
+      }
+    },
+    {
+      "id": "cap-theorem",
+      "category": "knowledge",
+      "prompt": "What do the three letters in the CAP theorem stand for? One line each.",
+      "check": {
+        "type": "must_include",
+        "terms": [
+          "consistency",
+          "availability",
+          "partition"
+        ]
+      }
+    },
+    {
+      "id": "http-429",
+      "category": "knowledge",
+      "prompt": "What does HTTP status 429 mean, and which response header tells the client when it may retry?",
+      "check": {
+        "type": "must_include",
+        "terms": [
+          "too many requests",
+          "retry-after"
+        ]
+      }
+    },
+    {
+      "id": "statefulset",
+      "category": "knowledge",
+      "prompt": "In two sentences: when would you use a Kubernetes StatefulSet instead of a Deployment?",
+      "check": {
+        "type": "must_include",
+        "terms": [
+          "stable",
+          [
+            "identit",
+            "persistent"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "tool-current",
+      "category": "tools",
+      "prompt": "What is the latest stable Kubernetes release right now?",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "web_search",
+            "description": "Search the web for current information.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "query": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "query"
+              ]
+            }
+          }
+        },
+        {
+          "type": "function",
+          "function": {
+            "name": "fetch_page",
+            "description": "Fetch and read a web page.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "url": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "url"
+              ]
+            }
+          }
+        },
+        {
+          "type": "function",
+          "function": {
+            "name": "remember",
+            "description": "Save a fact about the user to long-term memory.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "fact": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "fact"
+              ]
+            }
+          }
+        }
+      ],
+      "check": {
+        "type": "tool_call",
+        "tool": "web_search",
+        "args_terms": [
+          "kubernetes"
+        ],
+        "answer_terms": []
+      }
+    },
+    {
+      "id": "tool-page",
+      "category": "tools",
+      "prompt": "Please summarise this report for me: https://example.org/reports/q3-outlook",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "web_search",
+            "description": "Search the web for current information.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "query": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "query"
+              ]
+            }
+          }
+        },
+        {
+          "type": "function",
+          "function": {
+            "name": "fetch_page",
+            "description": "Fetch and read a web page.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "url": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "url"
+              ]
+            }
+          }
+        },
+        {
+          "type": "function",
+          "function": {
+            "name": "remember",
+            "description": "Save a fact about the user to long-term memory.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "fact": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "fact"
+              ]
+            }
+          }
+        }
+      ],
+      "check": {
+        "type": "tool_call",
+        "tool": "fetch_page",
+        "args_terms": [
+          "example.org/reports/q3-outlook"
+        ],
+        "answer_terms": []
+      }
+    },
+    {
+      "id": "tool-remember",
+      "category": "tools",
+      "prompt": "Remember that my manager is called Sam and prefers status updates on Fridays.",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "web_search",
+            "description": "Search the web for current information.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "query": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "query"
+              ]
+            }
+          }
+        },
+        {
+          "type": "function",
+          "function": {
+            "name": "fetch_page",
+            "description": "Fetch and read a web page.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "url": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "url"
+              ]
+            }
+          }
+        },
+        {
+          "type": "function",
+          "function": {
+            "name": "remember",
+            "description": "Save a fact about the user to long-term memory.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "fact": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "fact"
+              ]
+            }
+          }
+        }
+      ],
+      "check": {
+        "type": "tool_call",
+        "tool": "remember",
+        "args_terms": [
+          "Sam"
+        ],
+        "answer_terms": []
+      }
+    },
+    {
+      "id": "tool-none",
+      "category": "tools",
+      "prompt": "What is the capital of Australia? One word.",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "web_search",
+            "description": "Search the web for current information.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "query": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "query"
+              ]
+            }
+          }
+        },
+        {
+          "type": "function",
+          "function": {
+            "name": "fetch_page",
+            "description": "Fetch and read a web page.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "url": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "url"
+              ]
+            }
+          }
+        },
+        {
+          "type": "function",
+          "function": {
+            "name": "remember",
+            "description": "Save a fact about the user to long-term memory.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "fact": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "fact"
+              ]
+            }
+          }
+        }
+      ],
+      "check": {
+        "type": "tool_call",
+        "tool": null,
+        "args_terms": [],
+        "answer_terms": [
+          "Canberra"
+        ]
+      }
+    },
+    {
+      "id": "tool-ocr",
+      "category": "tools",
+      "prompt": "What is New Zealand's official cash rate today, and when is the next review?",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "web_search",
+            "description": "Search the web for current information.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "query": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "query"
+              ]
+            }
+          }
+        },
+        {
+          "type": "function",
+          "function": {
+            "name": "fetch_page",
+            "description": "Fetch and read a web page.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "url": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "url"
+              ]
+            }
+          }
+        },
+        {
+          "type": "function",
+          "function": {
+            "name": "remember",
+            "description": "Save a fact about the user to long-term memory.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "fact": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "fact"
+              ]
+            }
+          }
+        }
+      ],
+      "check": {
+        "type": "tool_call",
+        "tool": "web_search",
+        "args_terms": [
+          [
+            "cash rate",
+            "ocr"
+          ]
+        ],
+        "answer_terms": []
+      }
+    },
+    {
+      "id": "conflict-sources",
+      "category": "research",
+      "prompt": "Two sources disagree.\nSource A (a vendor blog post, March 2026): 'Feature X is generally available in version 5.2.'\nSource B (the official product documentation, updated June 2026): 'Feature X remains a Technology Preview in 5.2. General availability is planned for 5.4.'\n\nIs feature X GA in 5.2? Say which source you trust and why, in two or three sentences.",
+      "check": {
+        "type": "must_include",
+        "terms": [
+          "5.4",
+          [
+            "documentation",
+            "docs",
+            "official"
+          ],
+          [
+            "preview",
+            "not"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "synthesis",
+      "category": "research",
+      "prompt": "From these three notes, list the customer's top three risks in one line each.\n\nNote 1 (account manager): Renewal is due in 8 weeks. The CIO mentioned budget cuts of 15% next year.\nNote 2 (support): Two severity-1 incidents last quarter, both on the payments cluster, both took over 4 hours to resolve.\nNote 3 (architect): They still run version 4.8, which leaves support in 5 months. Their platform team lost two senior engineers.",
+      "check": {
+        "type": "must_include",
+        "terms": [
+          [
+            "budget",
+            "15%"
+          ],
+          [
+            "incident",
+            "sev",
+            "severity"
+          ],
+          [
+            "4.8",
+            "end of support",
+            "leaves support",
+            "out of support"
+          ]
+        ]
       }
     }
   ]

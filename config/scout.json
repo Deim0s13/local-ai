@@ -46,7 +46,8 @@
   },
   "also_test": [
     "Qwen3.8-27B",
-    "flint",
+    "gemma-4-26b",
+    "gemma-4-31b",
     "KAT-Coder-V2.5"
   ],
   "llmfit": {
