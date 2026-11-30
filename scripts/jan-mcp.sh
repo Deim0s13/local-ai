@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Register the research and docs MCP servers in Jan (mcp_config.json), active.
+# Register the research, docs and memory MCP servers in Jan (mcp_config.json), active.
 # Keeps every other Jan MCP entry as it is. Restart Jan afterwards.
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -15,5 +15,6 @@ jq --arg py "$PY" --arg repo "$REPO" '
   .mcpServers = (.mcpServers // {})
   | .mcpServers["local-research"] = {command: $py, args: [($repo + "/servers/research_server.py")], env: {}, active: true}
   | .mcpServers["local-docs"]     = {command: $py, args: [($repo + "/servers/docs_server.py")], env: {}, active: true}
+  | .mcpServers["local-memory"]   = {command: $py, args: [($repo + "/servers/memory_server.py")], env: {}, active: true}
 ' "$CFG" >"$tmp" && mv "$tmp" "$CFG"
-echo "Jan MCP servers registered (local-research, local-docs). Quit and reopen Jan."
+echo "Jan MCP servers registered (local-research, local-docs, local-memory). Quit and reopen Jan."

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Copy ~/.local-ai/profile/about-me.md into a Jan assistant's instructions.
+# Copy ~/.local-ai/profile/about-me.md (plus remembered facts) into a Jan assistant's instructions.
 # about-me.md is the single source of truth; templates/tool-guidance.md is appended
 # so the model knows to use its search_docs and web_search tools. Run by launchd whenever the file changes.
 # Which assistant: JAN_ASSISTANT in ~/.local-ai/settings.env (its display name in Jan).
@@ -7,6 +7,7 @@
 set -euo pipefail
 LOCAL_AI_HOME="${LOCAL_AI_HOME:-$HOME/.local-ai}"
 PROFILE="$LOCAL_AI_HOME/profile/about-me.md"
+NOTES="$LOCAL_AI_HOME/memory/notes.md"  # facts saved with the remember tool
 SETTINGS="$LOCAL_AI_HOME/settings.env"
 JAN_DATA="${JAN_DATA:-$HOME/Library/Application Support/Jan/data}"
 LOG="$LOCAL_AI_HOME/logs/profile-sync.log"
@@ -43,7 +44,7 @@ else
 fi
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
-CONTENT="$(cat "$PROFILE"; [[ -f "$REPO/templates/tool-guidance.md" ]] && cat "$REPO/templates/tool-guidance.md")"
+CONTENT="$(cat "$PROFILE"; [[ -f "$REPO/templates/tool-guidance.md" ]] && cat "$REPO/templates/tool-guidance.md"; [[ -f "$NOTES" ]] && cat "$NOTES")"
 if [[ "$("$JQ" -r '.instructions // ""' "$target")" == "$CONTENT" ]]; then
   say "Jan assistant already up to date"; exit 0
 fi
@@ -53,5 +54,5 @@ tmp="$(mktemp "${TMPDIR:-/tmp}/jan-assistant.XXXXXX")"
 say "Updated Jan assistant instructions from $PROFILE"
 
 if pgrep -x Jan >/dev/null 2>&1; then
-  /usr/bin/osascript -e 'display notification "Profile synced. Quit and reopen Jan to load it." with title "local-ai"' >/dev/null 2>&1 || true
+  /usr/bin/osascript -e 'display notification "Profile and memory synced. Quit and reopen Jan to load them." with title "local-ai"' >/dev/null 2>&1 || true
 fi
