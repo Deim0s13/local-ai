@@ -1,0 +1,129 @@
+"""Unread and flagged inbox mail from the Mac's Mail app, read-only and fully local.
+
+Uses AppleScript (Mail must have your account switched on in System Settings >
+Internet Accounts). No tokens or API keys: macOS asks once to let this control Mail.
+It never marks, moves, sends or deletes anything.
+
+  python mail_local.py          print what the brief would see (test)
+"""
+from __future__ import annotations
+
+import datetime as dt
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HOME = Path(os.environ.get("LOCAL_AI_HOME", Path.home() / ".local-ai")).expanduser()
+US, RS = "\x1f", "\x1e"  # field and record separators, safe inside subjects
+
+SCRIPT = r'''
+on run argv
+  set hrs to (item 1 of argv) as integer
+  set maxBody to (item 2 of argv) as integer
+  set wanted to item 3 of argv
+  set cutoff to (current date) - (hrs * hours)
+  set US to ASCII character 31
+  set RS to ASCII character 30
+  set out to ""
+  tell application "Mail"
+    repeat with acc in accounts
+      if enabled of acc and (wanted is "" or wanted contains ("," & (name of acc) & ",")) then
+        set mb to missing value
+        repeat with nm in {"INBOX", "Inbox"}
+          try
+            set mb to mailbox (contents of nm) of acc
+            exit repeat
+          end try
+        end repeat
+        if mb is not missing value then
+          set msgs to (messages of mb whose date received > cutoff and (read status is false or flagged status is true))
+          repeat with m in msgs
+            set c to ""
+            try
+              set c to content of m
+              if length of c > maxBody then set c to text 1 thru maxBody of c
+            end try
+            set out to out & (name of acc) & US & ((date received of m) as «class isot» as string) & US & (sender of m) & US & (subject of m) & US & (read status of m) & US & (flagged status of m) & US & c & RS
+          end repeat
+        end if
+      end if
+    end repeat
+  end tell
+  return out
+end run
+'''
+
+
+def _settings() -> dict:
+    out = {}
+    f = HOME / "settings.env"
+    if f.exists():
+        for line in f.read_text().splitlines():
+            if "=" in line and not line.lstrip().startswith("#"):
+                k, v = line.split("=", 1)
+                out[k.strip()] = v.strip().strip('"').strip("'")
+    return out
+
+
+def _mail_running() -> bool:
+    return subprocess.run(["pgrep", "-x", "Mail"], capture_output=True).returncode == 0
+
+
+def fetch(hours: int = 24, max_body: int = 700, sync_wait: int = 60) -> tuple[list[dict] | None, str]:
+    """Unread or flagged inbox messages from the last `hours`. Returns (messages, problem)."""
+    if sys.platform != "darwin":
+        return None, "Mail is only available on the Mac."
+    started = False
+    if not _mail_running():  # Mail only syncs while open: start it hidden, give it a minute
+        subprocess.run(["open", "-g", "-j", "-a", "Mail"], capture_output=True)
+        started = True
+        time.sleep(sync_wait)
+    accounts = _settings().get("BRIEF_MAIL_ACCOUNTS", "")
+    wanted = f",{accounts}," if accounts else ""
+    try:
+        r = subprocess.run(["/usr/bin/osascript", "-e", SCRIPT, str(hours), str(max_body), wanted],
+                           capture_output=True, text=True, timeout=300)
+    except subprocess.TimeoutExpired:
+        return None, "Mail took too long to answer."
+    finally:
+        if started:
+            subprocess.run(["/usr/bin/osascript", "-e", 'tell application "Mail" to quit'], capture_output=True)
+    if r.returncode != 0:
+        err = r.stderr.strip()
+        if "-1743" in err or "Not authorized" in err:
+            return None, ("Mail access is off. Turn it on in System Settings > Privacy & Security > "
+                          "Automation (let python or Terminal control Mail).")
+        return None, f"Mail could not be read: {err[:160]}"
+    msgs = []
+    for rec in r.stdout.split(RS):
+        f = rec.strip("\n").split(US)
+        if len(f) < 7:
+            continue
+        try:
+            when = dt.datetime.fromisoformat(f[1])
+        except ValueError:
+            when = None
+        msgs.append({"account": f[0], "when": when, "from": f[2].strip(), "subject": f[3].strip(),
+                     "unread": f[4] == "false", "flagged": f[5] == "true",
+                     "body": " ".join(f[6].split())})
+    msgs.sort(key=lambda m: m["when"].timestamp() if m["when"] else 0, reverse=True)
+    msgs.sort(key=lambda m: not m["flagged"])  # flagged first, then newest
+    return msgs, ""
+
+
+def sender_name(s: str) -> str:
+    name = s.split("<")[0].strip().strip('"')
+    return name or s.strip("<>")
+
+
+if __name__ == "__main__":
+    msgs, why = fetch()
+    if msgs is None:
+        print(why)
+        sys.exit(1)
+    print(f"{len(msgs)} unread or flagged in the last 24 h")
+    for m in msgs[:20]:
+        flag = "F" if m["flagged"] else " "
+        print(f"  {flag} {sender_name(m['from'])[:28]:28}  {m['subject'][:70]}")

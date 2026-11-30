@@ -8,3 +8,4 @@ sentence-transformers>=3.0
 huggingface_hub>=0.25
 feedparser>=6.0
 mlx-lm>=0.28; sys_platform == "darwin"
+pyobjc-framework-EventKit>=10.3; sys_platform == "darwin"
