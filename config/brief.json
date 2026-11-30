@@ -12,7 +12,7 @@
     {"name": "World", "feeds": [
       "https://feeds.bbci.co.uk/news/world/rss.xml",
       "https://www.aljazeera.com/xml/rss/all.xml",
-      "https://www.theguardian.com/world/rss",
+      "https://www.rnz.co.nz/rss/world.xml",
       "https://feeds.npr.org/1001/rss.xml"]},
     {"name": "Tech and AI", "feeds": [
       "https://feeds.arstechnica.com/arstechnica/index",

@@ -32,9 +32,12 @@ on run argv
       set ok to (wanted is "")
       if not ok then
         if wanted contains ("," & (name of acc) & ",") then set ok to true
-        repeat with addr in (email addresses of acc)
-          if wanted contains ("," & (contents of addr) & ",") then set ok to true
-        end repeat
+        try
+          set addrs to email addresses of acc
+          repeat with i from 1 to count of addrs
+            if wanted contains ("," & (item i of addrs as text) & ",") then set ok to true
+          end repeat
+        end try
       end if
       if enabled of acc and ok then
         set mb to missing value
