@@ -170,22 +170,33 @@ on run argv
       end repeat
       if src is missing value then error "No Trash mailbox found"
     end if
+    set missing to 0
     repeat with i from 3 to count of argv
       set mid to item i of argv
-      repeat with m in (messages of src whose message id is mid)
-        if mode is "trash" then
-          if not (flagged status of m) then
-            delete m
+      -- resolve the search into a real list first: looping over a live "whose" search
+      -- breaks as soon as Mail's answer changes underneath it
+      set hits to {}
+      try
+        set hits to (every message of src whose message id is mid)
+      end try
+      if (count of hits) is 0 then set missing to missing + 1
+      repeat with j from 1 to count of hits
+        try
+          set m to item j of hits
+          if mode is "trash" then
+            if not (flagged status of m) then
+              delete m
+              set n to n + 1
+            end if
+          else
+            move m to inboxMb
             set n to n + 1
           end if
-        else
-          move m to inboxMb
-          set n to n + 1
-        end if
+        end try
       end repeat
     end repeat
   end tell
-  return n
+  return (n as text) & "|" & (missing as text)
 end run
 '''
 
@@ -211,10 +222,15 @@ def _move(items: list[list[str]], mode: str) -> tuple[int, str]:
             problems.append("Mail took too long to answer.")
             continue
         if r.returncode != 0:
-            problems.append(r.stderr.strip()[:160])
+            err = r.stderr.strip()
+            problems.append("Mail access is off: allow it in System Settings > Privacy & Security > Automation."
+                            if ("-1743" in err or "Not authorized" in err) else f"Mail said: {err[-160:]}")
             continue
         try:
-            moved += int(r.stdout.strip() or 0)
+            got, _, gone = r.stdout.strip().partition("|")
+            moved += int(got or 0)
+            if gone and int(gone):
+                problems.append(f"{gone} were no longer there (already moved or archived).")
         except ValueError:
             pass
     if started:  # give Mail time to pass the change to the server, then close it again
