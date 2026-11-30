@@ -132,5 +132,10 @@ sed -e "s|__REPO__|$REPO|g" -e "s|__PY__|$PY|g" -e "s|__HOME__|$LOCAL_AI_HOME|g"
 launchctl bootout "gui/$(id -u)" "$PLIST" 2>/dev/null || true
 launchctl bootstrap "gui/$(id -u)" "$PLIST"
 echo "Loaded. Try it now: scripts/brief.sh run"
+PLIST="$HOME/Library/LaunchAgents/com.local-ai.brief-clear.plist"
+sed -e "s|__REPO__|$REPO|g" -e "s|__PY__|$PY|g" -e "s|__HOME__|$LOCAL_AI_HOME|g" "$REPO/launchd/com.local-ai.brief-clear.plist" >"$PLIST"
+launchctl bootout "gui/$(id -u)" "$PLIST" 2>/dev/null || true
+launchctl bootstrap "gui/$(id -u)" "$PLIST"
+echo "Live brief page (with Move to Trash for newsletters): http://127.0.0.1:8765/"
 
 step "Done. Open a new terminal, then run: ./scripts/check.sh"

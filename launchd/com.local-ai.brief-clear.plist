@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.local-ai.brief-clear</string>
+  <!-- Serves the brief on http://127.0.0.1:8765/ and runs its Move to Trash buttons.
+       Local only; it does nothing until you click a button on the page. -->
+  <key>ProgramArguments</key>
+  <array>
+    <string>__PY__</string>
+    <string>__REPO__/brief/clear_server.py</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>__HOME__/logs/brief-clear.log</string>
+  <key>StandardErrorPath</key>
+  <string>__HOME__/logs/brief-clear.log</string>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>30</integer>
+</dict>
+</plist>

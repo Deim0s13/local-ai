@@ -2,7 +2,8 @@
 
 Uses AppleScript (Mail must have your account switched on in System Settings >
 Internet Accounts). No tokens or API keys: macOS asks once to let this control Mail.
-It never marks, moves, sends or deletes anything.
+Reading never marks, moves, sends or deletes anything. `trash()` and `untrash()` move only
+the messages you name (by Message-ID) and only when you click the button in the brief.
 
   python mail_local.py          print what the brief would see (test)
 """
@@ -60,7 +61,11 @@ on run argv
               set h to all headers of m
               if length of h > 6000 then set h to text 1 thru 6000 of h
             end try
-            set out to out & (name of acc) & US & ((date received of m) as «class isot» as string) & US & (sender of m) & US & (subject of m) & US & (read status of m) & US & (flagged status of m) & US & c & US & h & RS
+            set mid to ""
+            try
+              set mid to message id of m
+            end try
+            set out to out & (name of acc) & US & ((date received of m) as «class isot» as string) & US & (sender of m) & US & (subject of m) & US & (read status of m) & US & (flagged status of m) & US & c & US & h & US & mid & RS
           end repeat
         end if
       end if
@@ -125,10 +130,106 @@ def fetch(hours: int = 24, max_body: int = 8000, sync_wait: int = 60) -> tuple[l
         msgs.append({"account": f[0], "when": when, "from": f[2].strip(), "subject": f[3].strip(),
                      "unread": f[4] == "false", "flagged": f[5] == "true",
                      "body": " ".join(f[6].split()), "list": is_list(hdr),
-                     "to": _header(hdr, "To"), "cc": _header(hdr, "Cc")})
+                     "to": _header(hdr, "To"), "cc": _header(hdr, "Cc"),
+                     "id": f[8].strip() if len(f) > 8 else ""})
     msgs.sort(key=lambda m: m["when"].timestamp() if m["when"] else 0, reverse=True)
     msgs.sort(key=lambda m: not m["flagged"])  # flagged first, then newest
     return msgs, ""
+
+
+MOVE_SCRIPT = r'''
+on run argv
+  set accName to item 1 of argv
+  set mode to item 2 of argv
+  set n to 0
+  tell application "Mail"
+    set acc to account accName
+    set inboxMb to missing value
+    repeat with nm in {"INBOX", "Inbox"}
+      try
+        set inboxMb to mailbox (contents of nm) of acc
+        get name of inboxMb
+        exit repeat
+      on error
+        set inboxMb to missing value
+      end try
+    end repeat
+    if inboxMb is missing value then error "No inbox found"
+    if mode is "trash" then
+      set src to inboxMb
+    else
+      set src to missing value
+      repeat with nm in {"Trash", "[Gmail]/Trash", "[Google Mail]/Trash", "Deleted Messages", "Bin", "[Gmail]/Bin"}
+        try
+          set src to mailbox (contents of nm) of acc
+          get name of src
+          exit repeat
+        on error
+          set src to missing value
+        end try
+      end repeat
+      if src is missing value then error "No Trash mailbox found"
+    end if
+    repeat with i from 3 to count of argv
+      set mid to item i of argv
+      repeat with m in (messages of src whose message id is mid)
+        if mode is "trash" then
+          if not (flagged status of m) then
+            delete m
+            set n to n + 1
+          end if
+        else
+          move m to inboxMb
+          set n to n + 1
+        end if
+      end repeat
+    end repeat
+  end tell
+  return n
+end run
+'''
+
+
+def _move(items: list[list[str]], mode: str) -> tuple[int, str]:
+    """items: [[account, message_id], ...]. Returns (messages moved, problem)."""
+    if sys.platform != "darwin":
+        return 0, "Mail is only available on the Mac."
+    started = not _mail_running()
+    if started:
+        subprocess.run(["open", "-g", "-j", "-a", "Mail"], capture_output=True)
+        time.sleep(10)
+    by_acc: dict[str, list[str]] = {}
+    for acc, mid in items:
+        if mid:
+            by_acc.setdefault(acc, []).append(mid)
+    moved, problems = 0, []
+    for acc, ids in by_acc.items():
+        try:
+            r = subprocess.run(["/usr/bin/osascript", "-e", MOVE_SCRIPT, acc, mode, *ids],
+                               capture_output=True, text=True, timeout=300)
+        except subprocess.TimeoutExpired:
+            problems.append("Mail took too long to answer.")
+            continue
+        if r.returncode != 0:
+            problems.append(r.stderr.strip()[:160])
+            continue
+        try:
+            moved += int(r.stdout.strip() or 0)
+        except ValueError:
+            pass
+    if started:  # give Mail time to pass the change to the server, then close it again
+        subprocess.Popen(["/bin/sh", "-c", "sleep 60; /usr/bin/osascript -e 'tell application \"Mail\" to quit'"])
+    return moved, "; ".join(problems)
+
+
+def trash(items: list[list[str]]) -> tuple[int, str]:
+    """Move these inbox messages to Trash (flagged ones are skipped). Reversible with untrash()."""
+    return _move(items, "trash")
+
+
+def untrash(items: list[list[str]]) -> tuple[int, str]:
+    """Move these messages from Trash back to the inbox."""
+    return _move(items, "undo")
 
 
 def _header(headers: str, name: str) -> str:

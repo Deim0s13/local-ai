@@ -8,6 +8,7 @@ Writes, outside the repo:
   ~/.local-ai/briefs/latest.html             today's brief + the past week (pin this tab)
   ~/.local-ai/briefs/pages/<YYYY-MM-DD>.html each day's page, kept 30 days
   ~/.local-ai/briefs/notes/<YYYY-MM-DD>.md   Markdown, kept, indexed for search_docs
+  ~/.local-ai/briefs/clear/<YYYY-MM-DD>.json which newsletter emails the Move to Trash button covers
 """
 from __future__ import annotations
 
@@ -423,6 +424,9 @@ def digest(name: str, msgs: list[dict], what: str, limit: int = 20000) -> tuple[
     return "", []
 
 
+CLEAR: dict = {}  # filled by email_section: what the page's Move to Trash buttons need
+
+
 def email_section(day: dt.date, model_ok: bool) -> str:
     """Direct mail first, then a digest per newsletter group, then a summary of the rest."""
     from mail_local import _settings as mail_settings, direct_to, fetch, sender_name
@@ -474,6 +478,13 @@ def email_section(day: dt.date, model_ok: bool) -> str:
         out.append("")
 
     # 2. one digest per newsletter group, like the news sections
+    try:  # remember exactly which emails each digest covers, for the Move to Trash button
+        from clear_server import save
+        CLEAR.clear()
+        CLEAR.update(save(day, {name: [[m["account"], m["id"]] for m in hit if m.get("id") and not m["flagged"]]
+                                for name, hit in groups}))
+    except Exception as e:
+        log(f"Move to Trash record skipped: {type(e).__name__}: {e}")
     for name, hit in groups:
         out += [f"### {name} ({len(hit)} email{'s' if len(hit) != 1 else ''})", ""]
         ov, hl = digest(name, hit, f"today's {name} newsletter emails") if model_ok else ("", [])
@@ -553,7 +564,7 @@ def icon_link() -> str:
 def md_to_html(md: str, title: str, nav: list[tuple[str, str, bool]] = ()) -> str:
     from page import render_page
 
-    return render_page(md, title, nav, [sec["name"] for sec in CONFIG["sections"]], icon_link())
+    return render_page(md, title, nav, [sec["name"] for sec in CONFIG["sections"]], icon_link(), CLEAR)
 
 
 def notify(page: Path, text: str) -> None:
@@ -561,8 +572,16 @@ def notify(page: Path, text: str) -> None:
         return
     tn = next((p for p in ("/opt/homebrew/bin/terminal-notifier", "/usr/local/bin/terminal-notifier")
                if Path(p).exists()), None)
+    target = page.as_uri()
+    try:  # the live page (with working Move to Trash buttons) when its helper is running
+        from clear_server import live_url
+        import urllib.request
+        urllib.request.urlopen(live_url() + "ping", timeout=2)
+        target = live_url()
+    except Exception:
+        pass
     if tn:  # clicking the notification opens the page
-        subprocess.run([tn, "-title", "Morning brief", "-message", text, "-open", page.as_uri(),
+        subprocess.run([tn, "-title", "Morning brief", "-message", text, "-open", target,
                         "-group", "local-ai-brief"], capture_output=True)
     else:  # a plain notification can't open anything on click, so open the page itself
         text = text.replace('"', "'")
@@ -592,6 +611,11 @@ def tidy() -> None:
         subprocess.run([sys.executable, str(REPO / "servers" / "docs_server.py"), "remove", str(BRIEFS)],
                        capture_output=True, timeout=120)
     cutoff = dt.date.today() - dt.timedelta(days=KEEP_PAGES_DAYS)
+    try:
+        from clear_server import tidy as tidy_clear
+        tidy_clear(KEEP_PAGES_DAYS)
+    except Exception:
+        pass
     for f in PAGES.glob("20*.html"):
         try:
             if dt.date.fromisoformat(f.stem) < cutoff:
