@@ -108,6 +108,8 @@ Briefs are saved as `~/.local-ai/briefs/notes/<date>.md` (kept) and are added to
 
 **Move to Trash for newsletters.** Each newsletter tab (TLDR, Finextra) has a **Move to Trash** button. It moves only the emails that brief summarised, skips flagged ones, and puts them in Trash (restorable), never deletes them for good; **Undo** moves them back. The button works on the live page at `http://127.0.0.1:8765/` (pin that instead of the file). A small helper serves it (`brief/clear_server.py`, a launchd job): it listens on your Mac only, answers only the brief page, and needs a random key that changes every day. If it isn't running, `scripts/reload-jobs.sh` starts it. The first click asks once to let it control Mail. Change the port with `BRIEF_CLEAR_PORT` in `~/.local-ai/settings.env`.
 
+**Switch to a better model.** When the scout finds a winner, the Model check card on the live page has a **Switch** button. It loads the new model in oMLX and checks it answers, backs up `~/.config/opencode/opencode.json`, then points OpenCode (coding) or the brief and scout (chat) at it. **Undo** goes back. Your picks live in `~/.local-ai/models.json` and override the champions in `config/scout.json`; `setup.sh` follows them too. The same from Terminal: `scripts/models.sh show`, `scripts/models.sh switch code <repo>`, `scripts/models.sh undo code`. Jan picks its model in its own menu, so after a chat switch choose the new one there.
+
 ## Memory (Phase 5)
 
 Patrick remembers you in two ways, both on your Mac in `~/.local-ai/memory/`:

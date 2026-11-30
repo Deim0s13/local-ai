@@ -146,6 +146,22 @@ def clear_bar(name: str, clear: dict | None) -> str:
             f'can restore them from Trash.</small></p><button class="cbtn" type="button">Move {n} to Trash</button></div>')
 
 
+def switch_bars(clear: dict | None) -> str:
+    """A Switch button per model the scout found better. The JS fills in the live state."""
+    models = (clear or {}).get("models") or {}
+    a = lambda v: html.escape(str(v), quote=True)
+    out = []
+    for role, m in models.items():
+        job = "coding (OpenCode)" if role == "code" else "chat (brief, Jan)"
+        out.append(
+            f'<div class="clean swap" data-role="{a(role)}" data-date="{a(clear["date"])}" data-key="{a(clear["key"])}" '
+            f'data-port="{a(clear["port"])}" data-label="{a(m["label"])}" data-job="{a(job)}"><p><span class="msg">'
+            f'{a(m["label"])} is better for {a(job)}. Switch to it?</span><small>{a(m["why"])}. It loads and tests '
+            f'the model first, backs up your OpenCode settings, and you can undo.</small></p>'
+            f'<button class="cbtn" type="button">Switch</button></div>')
+    return "".join(out)
+
+
 def render_page(md: str, title: str, nav, news_names: list[str], icon: str, clear: dict | None = None) -> str:
     heading, secs = split(md)
     by = dict(secs)
@@ -209,7 +225,7 @@ def render_page(md: str, title: str, nav, news_names: list[str], icon: str, clea
         right.append(card("news", "News", tabs("news", news)))
     for name, body in secs:
         if name.startswith("Model check"):
-            right.append(card("check", name, blocks(body)))
+            right.append(card("check", name, switch_bars(clear) + blocks(body)))
 
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>{html.escape(title)}</title>
@@ -243,7 +259,7 @@ document.querySelectorAll('.tabs').forEach(t => {
   const b = i !== null && t.querySelector('[data-i="' + i + '"]'); if (b && first.dataset.g === 'news') b.click();
 });
 // Move to Trash for newsletter tabs: works on the live page (http://127.0.0.1:<port>/)
-document.querySelectorAll('.clean').forEach(bar => {
+document.querySelectorAll('.clean:not(.swap)').forEach(bar => {
   const d = bar.dataset, btn = bar.querySelector('button'), msg = bar.querySelector('.msg'), small = bar.querySelector('small');
   const live = location.protocol === 'http:' && location.port === d.port;
   if (!live) {
@@ -270,6 +286,42 @@ document.querySelectorAll('.clean').forEach(bar => {
     }
   };
   btn.dataset.a = 'clear';
+  call('status').then(show).catch(() => {});
+  btn.addEventListener('click', () => {
+    btn.disabled = true; btn.textContent = 'Working...';
+    call(btn.dataset.a).then(show).catch(() => show({error: 'The brief helper is not answering.'}));
+  });
+});
+// Switch to a better model (and Undo): runs in the background in the brief helper
+document.querySelectorAll('.swap').forEach(bar => {
+  const d = bar.dataset, btn = bar.querySelector('button'), msg = bar.querySelector('.msg'), small = bar.querySelector('small');
+  if (!(location.protocol === 'http:' && location.port === d.port)) {
+    small.textContent = 'The Switch button works on the live page, which needs the brief helper running.';
+    const a = document.createElement('a'); a.className = 'cbtn ghost'; a.textContent = 'Open live page';
+    a.href = 'http://127.0.0.1:' + d.port + '/'; btn.replaceWith(a); return;
+  }
+  const hint = small.textContent, ask = msg.textContent;
+  const call = action => fetch('/api/model-' + action, {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({date: d.date, role: d.role, key: d.key})}).then(r => r.json());
+  let timer = null;
+  const show = s => {
+    clearTimeout(timer); btn.disabled = false;
+    if (s.error) { msg.textContent = 'That didn\'t work.'; small.textContent = s.error; btn.textContent = 'Try again'; return; }
+    if (s.state === 'working') {
+      msg.textContent = (s.last === 'undo' || btn.dataset.a === 'undo' ? 'Switching back...' : 'Switching to ' + d.label + '...');
+      small.textContent = 'Loading and testing the model in oMLX. This can take a minute or two.';
+      btn.disabled = true; btn.textContent = 'Working...';
+      timer = setTimeout(() => call('status').then(show).catch(() => {}), 4000); return;
+    }
+    if (s.state === 'switched') {
+      msg.textContent = 'Now using ' + d.label + ' for ' + d.job + '.'; small.textContent = s.msg || '';
+      btn.textContent = 'Undo'; btn.className = 'cbtn ghost'; btn.dataset.a = 'undo'; return;
+    }
+    if (s.state === 'error') { msg.textContent = 'The switch didn\'t happen.'; small.textContent = s.msg; btn.textContent = 'Try again'; btn.className = 'cbtn'; btn.dataset.a = s.last || 'switch'; return; }
+    msg.textContent = s.last === 'undo' ? 'Switched back. ' + ask : ask; small.textContent = s.last === 'undo' ? (s.msg || hint) : hint;
+    btn.textContent = 'Switch'; btn.className = 'cbtn'; btn.dataset.a = 'switch';
+  };
+  btn.dataset.a = 'switch';
   call('status').then(show).catch(() => {});
   btn.addEventListener('click', () => {
     btn.disabled = true; btn.textContent = 'Working...';

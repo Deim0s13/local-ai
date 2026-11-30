@@ -1,4 +1,5 @@
-"""The "Move to Trash" button for newsletter emails (TLDR, Finextra) in the morning brief.
+"""The brief's buttons: "Move to Trash" for newsletter emails (TLDR, Finextra), and "Switch"
+for a model the scout found better (with Undo).
 
 A tiny web server on 127.0.0.1 that serves your brief page and moves the newsletter emails
 that brief summarised to Trash in Apple Mail, only when you click. Undo moves them back.
@@ -10,6 +11,9 @@ Safety:
     ~/.local-ai/briefs/clear/<date>.json, and must come from the brief page itself
   - it only touches the exact emails that brief summarised (by Message-ID), skips flagged ones,
     and moves them to Trash (restorable), never deletes them for good
+
+  - Switch only changes your models after the new one has loaded and answered in oMLX,
+    backs up your OpenCode config first, and Undo puts the previous model back
 
   python clear_server.py          run the server (launchd keeps it running)
 """
@@ -47,15 +51,40 @@ def live_url() -> str:
 
 
 # ---------------------------------------------------------------- state (used by brief.py)
-def save(day: dt.date, groups: dict[str, list[list[str]]]) -> dict:
-    """Remember which emails each group's digest covered. Returns what the page needs."""
+def _load(day: dt.date) -> dict:
+    try:
+        data = json.loads((STATE / f"{day}.json").read_text())
+    except (OSError, ValueError):
+        data = {}
+    data.setdefault("key", secrets.token_urlsafe(24))
+    data.setdefault("groups", {})
+    data.setdefault("models", {})
+    return data
+
+
+def _write(day: dt.date, data: dict) -> None:
     STATE.mkdir(parents=True, exist_ok=True)
-    data = {"key": secrets.token_urlsafe(24),
-            "groups": {name: {"items": items, "state": "ready", "moved": 0}
-                       for name, items in groups.items() if items}}
     f = STATE / f"{day}.json"
     f.write_text(json.dumps(data))
     f.chmod(0o600)
+
+
+def save(day: dt.date, groups: dict[str, list[list[str]]]) -> dict:
+    """Remember which emails each group's digest covered. Returns what the page needs."""
+    data = _load(day)
+    data["groups"] = {name: {"items": items, "state": "ready", "moved": 0}
+                      for name, items in groups.items() if items}
+    _write(day, data)
+    return page_info(day)
+
+
+def save_models(day: dt.date, offers: dict[str, dict]) -> dict:
+    """Remember which model switches the brief offers today ({role: {repo, label, why}})."""
+    data = _load(day)
+    old = data["models"]
+    data["models"] = {r: (old[r] if r in old and old[r]["repo"] == o["repo"] else
+                          dict(o, state="ready", msg="")) for r, o in offers.items()}
+    _write(day, data)
     return page_info(day)
 
 
@@ -65,7 +94,8 @@ def page_info(day: dt.date) -> dict:
     except (OSError, ValueError):
         return {}
     return {"date": str(day), "key": data["key"], "port": port(),
-            "groups": {n: len(g["items"]) for n, g in data["groups"].items()}}
+            "groups": {n: len(g["items"]) for n, g in data.get("groups", {}).items()},
+            "models": {r: {k: m[k] for k in ("repo", "label", "why")} for r, m in data.get("models", {}).items()}}
 
 
 def tidy(keep_days: int = 30) -> None:
@@ -79,6 +109,46 @@ def tidy(keep_days: int = 30) -> None:
 
 
 # ---------------------------------------------------------------- actions
+def _run_switch(date: str, role: str, action: str) -> None:
+    """Background job for Switch / Undo; the page polls model-status for the result."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scout"))
+    try:
+        from models import switch, undo
+
+        with LOCK:
+            m = json.loads((STATE / f"{date}.json").read_text())["models"][role]
+        ok, msg = switch(role, m["repo"]) if action == "switch" else undo(role)
+        state = ("switched" if action == "switch" else "ready") if ok else "error"
+    except Exception as e:
+        state, msg = "error", f"{type(e).__name__}: {e}"
+    with LOCK:
+        f = STATE / f"{date}.json"
+        data = json.loads(f.read_text())
+        data["models"][role].update(state=state, msg=msg, last=action)
+        f.write_text(json.dumps(data))
+
+
+def act_model(action: str, date: str, role: str, key: str) -> tuple[int, dict]:
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date or ""):
+        return 400, {"error": "bad date"}
+    f = STATE / f"{date}.json"
+    with LOCK:
+        try:
+            data = json.loads(f.read_text())
+        except (OSError, ValueError):
+            return 404, {"error": "no record for that day"}
+        if not secrets.compare_digest(str(key or ""), data.get("key", "")):
+            return 403, {"error": "wrong key"}
+        m = data.get("models", {}).get(role)
+        if m is None:
+            return 404, {"error": "no switch offered for that role"}
+        if action in ("switch", "undo") and m["state"] != "working":
+            m.update(state="working", msg="")
+            f.write_text(json.dumps(data))
+            threading.Thread(target=_run_switch, args=(date, role, action), daemon=True).start()
+    return 200, {"state": m["state"], "msg": m.get("msg", ""), "last": m.get("last", "")}
+
+
 def act(action: str, date: str, group: str, key: str) -> tuple[int, dict]:
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date or ""):
         return 400, {"error": "bad date"}
@@ -154,7 +224,7 @@ class Handler(BaseHTTPRequestHandler):
         origin_ok = self.headers.get("Origin", "") in (f"http://127.0.0.1:{p}", f"http://localhost:{p}")
         if not (self._host_ok() and origin_ok):
             return self._json(403, {"error": "not from the brief page"})
-        m = re.fullmatch(r"/api/(status|clear|undo)", self.path)
+        m = re.fullmatch(r"/api/(status|clear|undo|model-status|model-switch|model-undo)", self.path)
         if not m:
             return self._json(404, {"error": "not found"})
         try:
@@ -162,7 +232,11 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(n) or b"{}")
         except ValueError:
             return self._json(400, {"error": "bad request"})
-        code, out = act(m.group(1), body.get("date", ""), body.get("group", ""), body.get("key", ""))
+        a = m.group(1)
+        if a.startswith("model-"):
+            code, out = act_model(a[6:], body.get("date", ""), body.get("role", ""), body.get("key", ""))
+        else:
+            code, out = act(a, body.get("date", ""), body.get("group", ""), body.get("key", ""))
         self._json(code, out)
 
     def log_message(self, fmt: str, *args) -> None:
@@ -172,7 +246,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def main() -> int:
     srv = ThreadingHTTPServer(("127.0.0.1", port()), Handler)
-    print(f"Brief page and Move to Trash button on {live_url()}", flush=True)
+    print(f"Brief page with its Move to Trash and Switch buttons on {live_url()}", flush=True)
     srv.serve_forever()
     return 0
 
