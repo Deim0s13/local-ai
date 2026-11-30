@@ -11,7 +11,8 @@
   "lookback_days": 45,
   "max_model_gb": 30,
   "min_model_gb": 8,
-  "max_challengers": 2,
+  "max_challengers": 3,
+  "backup_challengers": 3,
   "exclude": [
     "base",
     "embed",
@@ -31,6 +32,10 @@
     "mxfp",
     "dwq"
   ],
+  "exclude_regex": [
+    "uncensored|heretic|abliterat|jailbreak|nsfw|roleplay",
+    "distill|frankenmerge|(^|[-_])merge"
+  ],
   "max_tokens": 900,
   "win_rules": {
     "role_score_gain": 10,
@@ -38,5 +43,23 @@
     "min_speed_ratio": 0.7,
     "equal_quality_band": 2,
     "faster_ratio_if_equal": 1.5
+  },
+  "also_test": [
+    "Qwen3.8-27B",
+    "flint",
+    "KAT-Coder-V2.5"
+  ],
+  "llmfit": {
+    "enabled": true,
+    "use_cases": [
+      "coding",
+      "chat",
+      "reasoning"
+    ],
+    "fit_levels": [
+      "perfect",
+      "good"
+    ],
+    "limit": 8
   }
 }
