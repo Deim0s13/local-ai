@@ -392,15 +392,16 @@ def model_check(day: dt.date) -> tuple[str, dict | None]:
     else:
         out += ["Your current models hold. Nothing new beat them clearly.", ""]
     if sm["rows"]:
-        out += ["| Model | Coding | Research | Writing | Format | tok/s | Memory GB |",
-                "|---|---|---|---|---|---|---|"]
+        out += ["| Model | All-round | Coding | Reasoning | Knowledge | Research | Tools | Writing | tok/s | Memory GB |",
+                "|---|---|---|---|---|---|---|---|---|---|"]
         for r in sm["rows"]:
             c = r["categories"]
             tag = r.get("tag", "")
             label = ("current chat" if "chat" in tag else "current coding") if tag.startswith("champion") else "challenger"
             name = f"{r['repo'].split('/')[-1]} ({label})"
-            out.append(f"| {name} | {c.get('coding', '')} | {c.get('research', '')} | {c.get('architecture', '')} "
-                       f"| {c.get('format', '')} | {r['tps']} | {r['memory_gb']} |")
+            cols = " | ".join(str(c.get(k, "")) for k in ("general", "coding", "reasoning", "knowledge", "research",
+                                                           "tools", "architecture"))
+            out.append(f"| {name} | {cols} | {r['tps']} | {r['memory_gb']} |")
         out.append("")
         notes = [f"- {r['repo'].split('/')[-1]}: {r['verdict']}" for r in sm["rows"] if r.get("verdict")]
         if notes:
@@ -429,7 +430,7 @@ def switch_offers(sm: dict) -> dict[str, dict]:
 
     now = current()
     score = {r["repo"]: r["categories"] for r in sm.get("rows", [])}
-    cat = {"code": "coding", "chat": "architecture"}
+    cat = {"code": "coding", "chat": "general"}
     offers: dict[str, dict] = {}
     for w in sm.get("wins", []):
         role, repo = w["role"], w["repo"]

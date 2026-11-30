@@ -31,7 +31,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from models import current as _current_models  # noqa: E402
 
 CONFIG["champions"] = _current_models()  # your picks in ~/.local-ai/models.json win over the repo's
-TASKS = json.loads((REPO / "evals" / "tasks.json").read_text())["tasks"]
+_TASKFILE = json.loads((REPO / "evals" / "tasks.json").read_text())
+TASKS = _TASKFILE["tasks"]
+TASKS_VERSION = _TASKFILE.get("version", 1)
 HOME = Path(os.environ.get("LOCAL_AI_HOME", Path.home() / ".local-ai")).expanduser()
 EVALS = HOME / "evals"
 OMLX = Path.home() / ".omlx" / "bin" / "omlx"
@@ -170,7 +172,14 @@ def role_of(repo: str) -> str:
 
 
 def seen_models() -> set[str]:
-    f = EVALS / "seen.json"
+    """Models already tested. A new test set (tasks.json version) makes them all worth testing again."""
+    f, v = EVALS / "seen.json", EVALS / "seen-version"
+    try:
+        if int(v.read_text().strip()) != TASKS_VERSION:
+            return set()
+    except (OSError, ValueError):
+        if TASKS_VERSION != 1:
+            return set()
     return set(json.loads(f.read_text())) if f.exists() else set()
 
 
@@ -345,11 +354,18 @@ def gen(repo: str, out: Path) -> int:
     results, tps = [], []
     for task in TASKS:
         msgs = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": task["prompt"]}]
+        extra = {"tools": task["tools"]} if task.get("tools") else {}
         try:
             prompt = tok.apply_chat_template(msgs, add_generation_prompt=True, tokenize=False,
-                                             enable_thinking=False)
+                                             enable_thinking=False, **extra)
         except TypeError:
-            prompt = tok.apply_chat_template(msgs, add_generation_prompt=True, tokenize=False)
+            try:
+                prompt = tok.apply_chat_template(msgs, add_generation_prompt=True, tokenize=False, **extra)
+            except TypeError:  # template without tool support: describe the tools in the system prompt
+                if extra:
+                    msgs[0]["content"] += ("\n\nTools you can call (reply with JSON {\"name\": ..., \"arguments\": ...}): "
+                                           + json.dumps(task["tools"]))
+                prompt = tok.apply_chat_template(msgs, add_generation_prompt=True, tokenize=False)
         text, last = "", None
         start = time.time()
         for resp in stream_generate(model, tok, prompt, max_tokens=CONFIG["max_tokens"]):
@@ -400,10 +416,12 @@ def gen_omlx(repo: str, out: Path) -> int:
         results, tps, load_s = [], [], None
         for task in TASKS:
             start = time.time()
-            r = httpx.post(f"{OMLX_URL}/v1/chat/completions", headers=hdr, timeout=900, json={
-                "model": mid, "max_tokens": CONFIG["max_tokens"], "temperature": 0.7,
-                "chat_template_kwargs": {"enable_thinking": False},
-                "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": task["prompt"]}]})
+            req = {"model": mid, "max_tokens": CONFIG["max_tokens"], "temperature": 0.7,
+                   "chat_template_kwargs": {"enable_thinking": False},
+                   "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": task["prompt"]}]}
+            if task.get("tools"):
+                req["tools"] = task["tools"]
+            r = httpx.post(f"{OMLX_URL}/v1/chat/completions", headers=hdr, timeout=900, json=req)
             if r.status_code >= 400:
                 # oMLX says why in the body (e.g. "Model type flint not supported")
                 print(f"RuntimeError: oMLX {r.status_code}: {r.text[:1000]}", file=sys.stderr)
@@ -413,8 +431,10 @@ def gen_omlx(repo: str, out: Path) -> int:
             n = (body.get("usage") or {}).get("completion_tokens", 0)
             if load_s is None:
                 load_s = round(secs, 1)  # first call includes loading the model
+            msg = body["choices"][0]["message"]
+            calls = json.dumps([c.get("function", c) for c in msg.get("tool_calls") or []])
             results.append({"id": task["id"], "seconds": round(secs, 1),
-                            "output": strip_think(body["choices"][0]["message"]["content"] or ""),
+                            "output": (calls + "\n" if calls != "[]" else "") + strip_think(msg.get("content") or ""),
                             "tps": round(n / secs, 1) if secs else 0.0})
             tps.append(results[-1]["tps"])
             log(f"  {task['id']}: {results[-1]['seconds']}s (oMLX)")
@@ -510,6 +530,24 @@ def score_task(task: dict, out: str, judge_fn=None) -> float:
             return 1.0 if json.loads(body) == c["expected"] else 0.0
         except Exception:
             return 0.0
+    if t == "final_answer":
+        lines = [x for x in out.splitlines() if re.match(r"\s*\**answer\**\s*:", x, re.I)]
+        if not lines:
+            return 0.0
+        ans = re.sub(r"[\s$*`]|\.$", "", lines[-1].split(":", 1)[1].lower()).rstrip(".")
+        ok = [any(re.search(rf"(?<![\d.]){re.escape(a.lower())}(?!\d)", ans) for a in group)
+              for group in c["answers"]]
+        return sum(ok) / len(ok)
+    if t == "tool_call":
+        names = [x["function"]["name"] for x in task.get("tools", [])]
+        called = [n for n in names if re.search(rf"\b{n}\b", out)]
+        if c["tool"] is None:  # should just answer
+            ans = sum(_has(out, x) for x in c["answer_terms"]) / len(c["answer_terms"]) if c["answer_terms"] else 1.0
+            return (0.5 if not called else 0.0) + 0.5 * ans
+        if c["tool"] not in called:
+            return 0.0
+        args = sum(_has(out, x) for x in c["args_terms"]) / len(c["args_terms"]) if c["args_terms"] else 1.0
+        return 0.5 + 0.5 * args
     if t == "exact_bullets":
         lines = [x for x in out.strip().splitlines() if x.strip()]
         return 1.0 if len(lines) == c["count"] and all(x.startswith("- ") for x in lines) else 0.0
@@ -522,6 +560,9 @@ def score_task(task: dict, out: str, judge_fn=None) -> float:
         j = judge_fn(task, out) if judge_fn else None
         return checks if j is None else 0.5 * checks + 0.5 * j
     raise ValueError(t)
+
+
+GENERAL = ("reasoning", "knowledge", "research", "tools", "architecture")  # what "general" averages
 
 
 def score_model(gen_json: dict, judge_fn=None) -> dict:
@@ -542,13 +583,17 @@ def score_model(gen_json: dict, judge_fn=None) -> dict:
         per[task["id"]] = round(s, 2)
         cats.setdefault(task["category"], []).append(s)
     cat_scores = {k: round(100 * sum(v) / len(v), 1) for k, v in cats.items()}
+    # the all-round assistant score a chat model is judged on
+    gen_cats = [cat_scores[k] for k in GENERAL if k in cat_scores]
+    if gen_cats:
+        cat_scores["general"] = round(sum(gen_cats) / len(gen_cats), 1)
     overall = round(100 * sum(sum(v) for v in cats.values()) / len(TASKS), 1)
     return {"repo": gen_json["repo"], "overall": overall, "categories": cat_scores, "tasks": per,
             "median_tps": gen_json["median_tps"], "peak_memory_gb": gen_json["peak_memory_gb"],
             "load_seconds": gen_json["load_seconds"], "unjudged": missed}
 
 
-ROLE_CATEGORY = {"code": "coding", "chat": "architecture"}
+ROLE_CATEGORY = {"code": "coding", "chat": "general"}
 
 
 def verdict(ch: dict, champ: dict, role: str) -> tuple[bool, str]:
@@ -593,8 +638,9 @@ def write_scorecard(d: Path, candidates: list[dict], scores: dict, judged: bool)
         lines += ["No new MLX models that fit this month.", ""]
     wins = []
     rows, win_items = [], []
-    lines += ["| Model | Role | Overall | Coding | Research | Architecture | Format | tok/s | Peak GB | Verdict |",
-              "|---|---|---|---|---|---|---|---|---|---|"]
+    lines += ["| Model | Role | Overall | General | Coding | Reasoning | Knowledge | Research | Tools | Writing | Format "
+              "| tok/s | Peak GB | Verdict |",
+              "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for repo, s in scores.items():
         role = next((r for r, c in champs.items() if c == repo), None)
         tag = f"champion ({role})" if role else ""
@@ -627,12 +673,14 @@ def write_scorecard(d: Path, candidates: list[dict], scores: dict, judged: bool)
         c = s["categories"]
         rows.append({"repo": repo, "tag": tag, "overall": s["overall"], "categories": c,
                      "tps": s["median_tps"], "memory_gb": s["peak_memory_gb"], "verdict": v})
-        lines.append(f"| {repo} | {tag} | {s['overall']} | {c.get('coding', '')} | {c.get('research', '')} | "
-                     f"{c.get('architecture', '')} | {c.get('format', '')} | {s['median_tps']} | "
-                     f"{s['peak_memory_gb']} | {v} |")
-    lines += ["", "Scores are 0-100. Coding = unit tests pass; research = facts from a passage; "
-              "architecture = rubric checks" + (" + a judge score from the chat champion" if judged else
-                                                " only (judge unavailable)") +
+        cols = " | ".join(str(c.get(k, "")) for k in ("general", "coding", "reasoning", "knowledge", "research",
+                                                       "tools", "architecture", "format"))
+        lines.append(f"| {repo} | {tag} | {s['overall']} | {cols} | {s['median_tps']} | {s['peak_memory_gb']} | {v} |")
+    lines += ["", "Scores are 0-100. General = the average of reasoning, knowledge, research, tools and "
+              "writing, which decides the chat model. Coding = unit tests pass; reasoning = exact answers; "
+              "knowledge = facts; research = answers from passages, including conflicting sources; tools = picks "
+              "the right tool (or none) with the right arguments; writing = rubric checks" +
+              (" + a judge score from the chat champion" if judged else " only (judge unavailable)") +
               "; format = exact output shape.", ""]
     if wins:
         lines += ["## Recommended switch", ""] + [f"- {w}" for w in wins] + [
@@ -677,6 +725,15 @@ def on_ac_power() -> bool:
 
 def user_back(watch: bool) -> bool:
     return watch and not in_night() and idle_seconds() < IDLE_BACK_S
+
+
+def gen_complete(f: Path) -> bool:
+    """Answers exist for every task in the current test set."""
+    try:
+        have = {r["id"] for r in json.loads(f.read_text())["results"]}
+    except (OSError, ValueError, KeyError):
+        return False
+    return have >= {t["id"] for t in TASKS}
 
 
 def skipped_list(d: Path) -> list[dict]:
@@ -752,11 +809,14 @@ def run(force_now: bool = False, watch: bool = False) -> int:
     try:
         for repo in models:
             out = d / f"gen-{omlx_id(repo)}.json"
-            done = sum((d / f"gen-{omlx_id(c['repo'])}.json").exists() for c in cands)
+            done = sum(gen_complete(d / f"gen-{omlx_id(c['repo'])}.json") for c in cands)
             if repo not in champions and done >= need:
                 break
             if out.exists():
-                continue
+                if gen_complete(out):
+                    continue
+                log(f"  {repo}: answers are from an older test set, running again")
+                out.unlink()
             if any(x["repo"] == repo for x in skipped_list(d)):
                 continue  # failed earlier in this month's run
             if user_back(watch):
@@ -813,6 +873,7 @@ def run(force_now: bool = False, watch: bool = False) -> int:
     seen = seen_models() | {c["repo"] for c in cands
                             if (d / f"gen-{omlx_id(c['repo'])}.json").exists() or c["repo"] in failed}
     (EVALS / "seen.json").write_text(json.dumps(sorted(seen), indent=2))
+    (EVALS / "seen-version").write_text(str(TASKS_VERSION))
     return 0
 
 
@@ -825,6 +886,9 @@ def rescore(month: str) -> list[str]:
     jfn = (lambda task, ans: judge(task, ans, jmodel, key)) if judged else None
     scores = {}
     for f in sorted(d.glob("gen-*.json")):
+        if not gen_complete(f):
+            log(f"Not scoring {f.name}: it's from an older test set")
+            continue
         g = json.loads(f.read_text())
         log(f"Scoring {g['repo']}")
         scores[g["repo"]] = score_model(g, jfn)
