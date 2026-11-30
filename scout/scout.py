@@ -117,8 +117,22 @@ def preflight(repo: str) -> tuple[str | None, str]:
     except Exception:
         pass
     if importlib.util.find_spec(f"mlx_lm.models.{mt.replace('-', '_')}") is None:
+        if not omlx_supports(mt):
+            return None, f"neither mlx-lm nor oMLX can run '{mt}' models yet"
         return "omlx", f"new model type '{mt}'"
     return "mlx", ""
+
+
+OMLX_APP = Path("/Applications/oMLX.app")
+
+
+def omlx_supports(model_type: str) -> bool:
+    """Does the mlx-lm bundled inside oMLX.app know this model type? True if we can't tell."""
+    dirs = list(OMLX_APP.glob("Contents/**/site-packages/mlx_lm/models")) if OMLX_APP.exists() else []
+    if not dirs:
+        return True
+    name = model_type.replace("-", "_")
+    return any((d / f"{name}.py").exists() or (d / name).is_dir() for d in dirs)
 
 
 def upgrade_mlx_lm() -> None:
@@ -386,7 +400,10 @@ def gen_omlx(repo: str, out: Path) -> int:
                 "model": mid, "max_tokens": CONFIG["max_tokens"], "temperature": 0.7,
                 "chat_template_kwargs": {"enable_thinking": False},
                 "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": task["prompt"]}]})
-            r.raise_for_status()
+            if r.status_code >= 400:
+                # oMLX says why in the body (e.g. "Model type flint not supported")
+                print(f"RuntimeError: oMLX {r.status_code}: {r.text[:1000]}", file=sys.stderr)
+                return 1
             secs = time.time() - start
             body = r.json()
             n = (body.get("usage") or {}).get("completion_tokens", 0)
@@ -896,7 +913,11 @@ def main(argv: list[str]) -> int:
             print(f"{m['repo']:70} {m['role']:5} {m['size_gb']:5} GB  {m['created']}  dl={m['downloads']}")
         return 0
     if cmd == "run":
-        return run(force_now="--force" in argv)
+        rc = run(force_now="--force" in argv)
+        card = month_dir() / "scorecard.md"
+        if rc == 0 and card.exists():
+            print("\n" + card.read_text())  # show the result right here, not only in tomorrow's brief
+        return rc
     if cmd == "auto":
         return auto()
     if cmd == "gen":
