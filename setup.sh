@@ -52,6 +52,12 @@ MODELS="$(models_json)" || { echo "oMLX did not come up on $OMLX_URL"; exit 1; }
 echo "oMLX models:"; jq -r '.data[].id' <<<"$MODELS" | sed 's/^/  /'
 
 pick() { jq -r --arg re "$1" '[.data[].id | select(test($re; "i"))][0] // empty' <<<"$MODELS"; }
+# your picks from scripts/models.sh (or the brief's Switch button) come first
+PICKS="$LOCAL_AI_HOME/models.json"
+if [[ -f "$PICKS" ]]; then
+  CODE_MODEL="${CODE_MODEL:-$(jq -r '.code // empty | gsub("/"; "--")' "$PICKS")}"
+  CHAT_MODEL="${CHAT_MODEL:-$(jq -r '.chat // empty | gsub("/"; "--")' "$PICKS")}"
+fi
 CODE_MODEL="${CODE_MODEL:-$(pick 'coder')}"
 CHAT_MODEL="${CHAT_MODEL:-$(pick 'qwen3[.]6-35b-a3b')}"
 CHAT_MODEL="${CHAT_MODEL:-$(pick '35b-a3b')}"

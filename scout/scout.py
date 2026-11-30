@@ -27,6 +27,10 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 CONFIG = json.loads((REPO / "config" / "scout.json").read_text())
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from models import current as _current_models  # noqa: E402
+
+CONFIG["champions"] = _current_models()  # your picks in ~/.local-ai/models.json win over the repo's
 TASKS = json.loads((REPO / "evals" / "tasks.json").read_text())["tasks"]
 HOME = Path(os.environ.get("LOCAL_AI_HOME", Path.home() / ".local-ai")).expanduser()
 EVALS = HOME / "evals"
@@ -632,8 +636,8 @@ def write_scorecard(d: Path, candidates: list[dict], scores: dict, judged: bool)
               "; format = exact output shape.", ""]
     if wins:
         lines += ["## Recommended switch", ""] + [f"- {w}" for w in wins] + [
-            "", "To switch, download it in oMLX, then run `CODE_MODEL=<id> ./setup.sh` or "
-                "`CHAT_MODEL=<id> ./setup.sh` with the id oMLX shows, and update `config/scout.json`."]
+            "", "To switch, press Switch in the brief's Model check card, or run "
+                "`scripts/models.sh switch code|chat <repo>` (undo: `scripts/models.sh undo code|chat`)."]
     (d / "scorecard.md").write_text("\n".join(lines) + "\n")
     skipped = json.loads((d / "skipped.json").read_text()) if (d / "skipped.json").exists() else []
     (d / "summary.json").write_text(json.dumps(

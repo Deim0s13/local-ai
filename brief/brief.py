@@ -69,8 +69,10 @@ def auth() -> dict:
 def chat_model() -> str:
     if CONFIG.get("model"):
         return CONFIG["model"]
-    champ = json.loads((REPO / "config" / "scout.json").read_text())["champions"]["chat"]
-    return champ.replace("/", "--")
+    sys.path.insert(0, str(REPO / "scout"))
+    from models import current
+
+    return current()["chat"].replace("/", "--")
 
 
 def omlx_ready() -> bool:
@@ -407,13 +409,37 @@ def model_check(day: dt.date) -> tuple[str, dict | None]:
         out += ["_Writing scores are rubric-only this month: the judge model wasn't available._", ""]
     if sm.get("skipped"):
         out += ["Skipped: " + "; ".join(f"{x['repo'].split('/')[-1]} ({x['reason']})" for x in sm["skipped"]), ""]
-    if sm["wins"]:
-        out += ["To switch, download it in oMLX, then run:", "", "```"]
-        for w in sm["wins"]:
-            var = "CODE_MODEL" if w["role"] == "code" else "CHAT_MODEL"
-            out.append(f"cd ~/Projects/local-ai && {var}={w['id']} ./setup.sh")
-        out += ["```", "", "Then set the new champion in `config/scout.json`.", ""]
+    offers = switch_offers(sm)
+    if offers:
+        try:
+            from clear_server import save_models
+            CLEAR.update(save_models(day, offers))
+        except Exception as e:
+            log(f"Switch button skipped: {type(e).__name__}: {e}")
+        out += ["Use **Switch** below on the live page, or in Terminal:", "", "```"]
+        out += [f"cd ~/Projects/local-ai && scripts/models.sh switch {r} {o['repo']}" for r, o in offers.items()]
+        out += ["```", "", "`scripts/models.sh undo code` (or `chat`) puts the previous model back.", ""]
     return "\n".join(out), {"mtime": mtime, "day": str(day)}
+
+
+def switch_offers(sm: dict) -> dict[str, dict]:
+    """The best winner per role that isn't already in use: {role: {repo, label, why}}."""
+    sys.path.insert(0, str(REPO / "scout"))
+    from models import current
+
+    now = current()
+    score = {r["repo"]: r["categories"] for r in sm.get("rows", [])}
+    cat = {"code": "coding", "chat": "architecture"}
+    offers: dict[str, dict] = {}
+    for w in sm.get("wins", []):
+        role, repo = w["role"], w["repo"]
+        if now.get(role) == repo:
+            continue
+        best = offers.get(role)
+        if best and score.get(best["repo"], {}).get(cat[role], 0) >= score.get(repo, {}).get(cat[role], 0):
+            continue
+        offers[role] = {"repo": repo, "label": repo.split("/")[-1], "why": w["why"]}
+    return offers
 
 
 # ---------------------------------------------------------------- email
