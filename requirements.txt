@@ -7,4 +7,5 @@ numpy>=2.0
 sentence-transformers>=3.0
 huggingface_hub>=0.25
 feedparser>=6.0
+google-auth-oauthlib>=1.2
 mlx-lm>=0.28; sys_platform == "darwin"

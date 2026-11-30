@@ -18,6 +18,9 @@ id_ed25519*
 *.kdbx
 credentials*.json
 client_secret*.json
+google-client*.json
+google-token*.json
+credentials*.json
 service-account*.json
 token*.json
 *.token
