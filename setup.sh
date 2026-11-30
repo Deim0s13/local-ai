@@ -125,6 +125,7 @@ launchctl bootstrap "gui/$(id -u)" "$PLIST"
 echo "Loaded. Scorecards: $LOCAL_AI_HOME/evals/<month>/scorecard.md"
 
 step "Morning brief at 09:30 (news + anything brew needs from you)"
+"$REPO/scripts/build-calendar-helper.sh" || echo "WARN calendar reader not built; the brief will skip your calendar"
 command -v terminal-notifier >/dev/null || brew install terminal-notifier
 PLIST="$HOME/Library/LaunchAgents/com.local-ai.morning-brief.plist"
 sed -e "s|__REPO__|$REPO|g" -e "s|__PY__|$PY|g" -e "s|__HOME__|$LOCAL_AI_HOME|g" "$REPO/launchd/com.local-ai.morning-brief.plist" >"$PLIST"
