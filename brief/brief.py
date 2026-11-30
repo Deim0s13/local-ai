@@ -306,6 +306,38 @@ def overview(sections: list[dict]) -> str:
 
 
 # ---------------------------------------------------------------- brew
+def brew_status() -> str:
+    """One line on this morning's brew update and upgrade, plus any errors. Call after brew_needs_you()."""
+    if not BREW_SUMMARY.exists() or dt.date.fromtimestamp(BREW_SUMMARY.stat().st_mtime) != dt.date.today():
+        return "Homebrew hasn't run yet today."
+    txt = BREW_SUMMARY.read_text()
+    when = re.search(r"# Brew daily: \S+ (\d{2}:\d{2})", txt)
+    at = f" at {when.group(1)}" if when else ""
+    up = re.search(r"## Upgraded \(\d+\)\n(.*?)(?=\n\n|\Z)", txt, re.S)
+    names = [l[2:].strip() for l in (up.group(1).splitlines() if up else [])
+             if l.startswith("- ") and "nothing to upgrade" not in l]
+    urc = re.search(r"brew update exit code: (\d+)", txt)
+    errs = re.search(r"## Errors\n(.*?)(?=\n\n|\nbrew |\Z)", txt, re.S)
+    pending = re.search(r"## Needs you \(\d+\)", txt)
+    if names:
+        upgraded = f" Upgraded {len(names)}: {', '.join(names[:12])}{'...' if len(names) > 12 else ''}."
+    else:
+        upgraded = " Nothing was upgraded." if (errs or pending) else " Everything was already up to date."
+    if urc and urc.group(1) != "0":
+        head = f"**Homebrew had a problem{at}:** brew update failed (exit {urc.group(1)})."
+    elif errs:
+        head = f"**Homebrew had errors{at}.**"
+    elif pending:
+        head = f"Homebrew update and upgrade ran{at}; some apps still need you (below)."
+    else:
+        return f"Homebrew update and upgrade ran{at} with no errors.{upgraded}"
+    out = [head + upgraded]
+    if errs:
+        out += ["", errs.group(1).strip()]
+    out += ["", f"Full log: `~/.local-ai/logs/brew.log`"]
+    return "\n".join(out)
+
+
 def brew_running() -> bool:
     return subprocess.run(["pgrep", "-f", "brew-daily.sh"], capture_output=True).returncode == 0
 
@@ -319,7 +351,7 @@ def brew_needs_you(wait_s: int = 1200) -> str:
         return ""
     if dt.date.fromtimestamp(BREW_SUMMARY.stat().st_mtime) != dt.date.today():
         return ""
-    m = re.search(r"## Needs you.*?\n(.*?)(?=\nbrew upgrade exit code|\Z)", BREW_SUMMARY.read_text(), re.S)
+    m = re.search(r"## Needs you.*?\n(.*?)(?=\n## |\nbrew (?:update|upgrade) exit code|\Z)", BREW_SUMMARY.read_text(), re.S)
     body = (m.group(1).strip() if m else "")
     return "" if body in ("", "- nothing") else body
 
@@ -513,8 +545,10 @@ def email_section(day: dt.date, model_ok: bool) -> str:
 
 # ---------------------------------------------------------------- output
 def render_md(day: dt.date, top: str, sections: list[dict], brew: str, model_ok: bool = True,
-              check: str = "", cal: str = "", mail: str = "") -> str:
+              check: str = "", cal: str = "", mail: str = "", brew_line: str = "") -> str:
     out = [f"# Morning brief: {day:%A %d %B %Y}", ""]
+    if brew_line:
+        out += ["## Homebrew", "", brew_line, ""]
     if cal:
         out += [cal, ""]
     if brew:
@@ -680,6 +714,7 @@ def run(force: bool = False) -> int:
         return 1
     top = overview(sections) if model_ok else ""
     brew = brew_needs_you()
+    brew_line = brew_status()
     check, shown = model_check(day)
     try:
         from calendar_local import render as calendar_section
@@ -692,7 +727,7 @@ def run(force: bool = False) -> int:
     except Exception as e:
         log(f"email skipped: {type(e).__name__}: {e}")
         mail = ""
-    md = render_md(day, top, sections, brew, model_ok, check, cal, mail)
+    md = render_md(day, top, sections, brew, model_ok, check, cal, mail, brew_line)
     md_path.write_text(md)
     if shown:
         SHOWN.write_text(json.dumps(shown))
@@ -702,6 +737,8 @@ def run(force: bool = False) -> int:
     msg = (top.split(". ")[0][:150] if top else "Your news is ready.")
     if brew:
         msg = "Brew needs you. " + msg
+    elif "problem" in brew_line or "errors" in brew_line:
+        msg = "Homebrew had errors. " + msg
     m = re.search(r": (\d+) sent to you directly", mail or "")
     if m and int(m.group(1)):
         msg = f"{m.group(1)} email(s) sent to you. " + msg

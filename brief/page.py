@@ -171,8 +171,14 @@ def render_page(md: str, title: str, nav, news_names: list[str], icon: str, clea
 
     past = "".join(f'<a href="{href}"{" class=on" if on else ""}>{html.escape(label)}</a>' for label, href, on in nav)
 
-    # alerts: brew, anything else that needs action
+    # Homebrew status: a slim strip at the top, green when all went well
     alerts = ""
+    if "Homebrew" in by:
+        hb = by["Homebrew"]
+        ok = "with no errors" in hb
+        alerts += (f'<div class="status {"ok" if ok else "bad"}"><span class="dot"></span>'
+                   f'<div>{blocks(hb)}</div></div>')
+    # alerts: brew, anything else that needs action
     for name, body in secs:
         if name.startswith("Needs you"):
             alerts += card("alert", name, blocks(body))
@@ -341,5 +347,9 @@ border-radius:10px;background:var(--accent-soft)}
 .cbtn{border:1px solid var(--accent);border-radius:8px;padding:8px 14px;font:600 14px/1.2 inherit;font-family:inherit;
 background:var(--accent);color:#fff;cursor:pointer;text-decoration:none;white-space:nowrap}
 .cbtn.ghost{background:transparent;color:var(--accent)}.cbtn:disabled{opacity:.6;cursor:default}
+.status{display:flex;gap:10px;align-items:flex-start;padding:10px 14px;margin-bottom:18px;border-radius:12px;
+border:1px solid var(--line);background:var(--card);font-size:14px}
+.status p,.status ul{margin:0 0 4px}.status .dot{flex:none;width:10px;height:10px;border-radius:50%;margin-top:6px;background:var(--good)}
+.status.bad{border-color:var(--warn)}.status.bad .dot{background:var(--warn)}
 footer{color:var(--muted);font-size:13px;margin-top:22px;text-align:center}
 """
