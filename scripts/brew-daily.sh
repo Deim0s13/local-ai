@@ -26,6 +26,7 @@ BREW="$(command -v brew || echo /opt/homebrew/bin/brew)"
 NOW="$(date '+%Y-%m-%d %H:%M')"
 
 "$BREW" update >>"$RUN_LOG" 2>&1 </dev/null
+urc=$?
 before="$("$BREW" outdated --greedy --quiet 2>/dev/null </dev/null | sort)"
 
 yes | "$BREW" upgrade --greedy >>"$RUN_LOG" 2>&1
@@ -34,6 +35,7 @@ rc=${PIPESTATUS[1]}
 after="$("$BREW" outdated --greedy --quiet 2>/dev/null </dev/null | sort)"
 upgraded="$(comm -23 <(echo "$before") <(echo "$after") | sed '/^$/d')"
 pending="$(sed '/^$/d' <<<"$after")"
+errors="$(grep -E '^(Error|fatal):' "$RUN_LOG" | sort -u | head -8)"
 pw_hint="$(grep -iE 'password|a terminal is required|sudo' "$RUN_LOG" | head -5)"
 
 {
@@ -59,10 +61,16 @@ pw_hint="$(grep -iE 'password|a terminal is required|sudo' "$RUN_LOG" | head -5)
     echo "- nothing"
   fi
   echo
+  if [[ -n "$errors" ]]; then
+    echo "## Errors"
+    sed 's/^/- /' <<<"$errors"
+    echo
+  fi
+  echo "brew update exit code: $urc."
   echo "brew upgrade exit code: $rc. Full log: $LOG"
 } >"$SUMMARY"
 
-{ echo "=== $NOW brew daily (exit $rc) ==="; cat "$RUN_LOG"; echo; } >>"$LOG"
+{ echo "=== $NOW brew daily (update exit $urc, upgrade exit $rc) ==="; cat "$RUN_LOG"; echo; } >>"$LOG"
 
 if [[ -n "$pending" ]]; then
   n="$(grep -c . <<<"$pending")"
