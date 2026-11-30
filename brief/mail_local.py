@@ -1,4 +1,4 @@
-"""Unread and flagged inbox mail from the Mac's Mail app, read-only and fully local.
+"""Inbox mail from the Mac's Mail app, read-only and fully local.
 
 Uses AppleScript (Mail must have your account switched on in System Settings >
 Internet Accounts). No tokens or API keys: macOS asks once to let this control Mail.
@@ -48,14 +48,19 @@ on run argv
           end try
         end repeat
         if mb is not missing value then
-          set msgs to (messages of mb whose date received > cutoff and (read status is false or flagged status is true))
+          set msgs to (messages of mb whose date received > cutoff)
           repeat with m in msgs
             set c to ""
             try
               set c to content of m
               if length of c > maxBody then set c to text 1 thru maxBody of c
             end try
-            set out to out & (name of acc) & US & ((date received of m) as «class isot» as string) & US & (sender of m) & US & (subject of m) & US & (read status of m) & US & (flagged status of m) & US & c & RS
+            set h to ""
+            try
+              set h to all headers of m
+              if length of h > 6000 then set h to text 1 thru 6000 of h
+            end try
+            set out to out & (name of acc) & US & ((date received of m) as «class isot» as string) & US & (sender of m) & US & (subject of m) & US & (read status of m) & US & (flagged status of m) & US & c & US & h & RS
           end repeat
         end if
       end if
@@ -81,8 +86,8 @@ def _mail_running() -> bool:
     return subprocess.run(["pgrep", "-x", "Mail"], capture_output=True).returncode == 0
 
 
-def fetch(hours: int = 24, max_body: int = 700, sync_wait: int = 60) -> tuple[list[dict] | None, str]:
-    """Unread or flagged inbox messages from the last `hours`. Returns (messages, problem)."""
+def fetch(hours: int = 24, max_body: int = 8000, sync_wait: int = 60) -> tuple[list[dict] | None, str]:
+    """Inbox messages received in the last `hours` (read or not). Returns (messages, problem)."""
     if sys.platform != "darwin":
         return None, "Mail is only available on the Mac."
     started = False
@@ -95,7 +100,7 @@ def fetch(hours: int = 24, max_body: int = 700, sync_wait: int = 60) -> tuple[li
     wanted = "," + ",".join(a.strip() for a in accounts.split(",") if a.strip()) + "," if accounts else ""
     try:
         r = subprocess.run(["/usr/bin/osascript", "-e", SCRIPT, str(hours), str(max_body), wanted],
-                           capture_output=True, text=True, timeout=300)
+                           capture_output=True, text=True, timeout=900)
     except subprocess.TimeoutExpired:
         return None, "Mail took too long to answer."
     finally:
@@ -110,18 +115,43 @@ def fetch(hours: int = 24, max_body: int = 700, sync_wait: int = 60) -> tuple[li
     msgs = []
     for rec in r.stdout.split(RS):
         f = rec.strip("\n").split(US)
-        if len(f) < 7:
+        if len(f) < 8:
             continue
+        hdr = f[7]
         try:
             when = dt.datetime.fromisoformat(f[1])
         except ValueError:
             when = None
         msgs.append({"account": f[0], "when": when, "from": f[2].strip(), "subject": f[3].strip(),
                      "unread": f[4] == "false", "flagged": f[5] == "true",
-                     "body": " ".join(f[6].split())})
+                     "body": " ".join(f[6].split()), "list": is_list(hdr),
+                     "to": _header(hdr, "To"), "cc": _header(hdr, "Cc")})
     msgs.sort(key=lambda m: m["when"].timestamp() if m["when"] else 0, reverse=True)
     msgs.sort(key=lambda m: not m["flagged"])  # flagged first, then newest
     return msgs, ""
+
+
+def _header(headers: str, name: str) -> str:
+    """Value of one header, unfolded."""
+    import re
+
+    m = re.search(rf"^{name}:(.*(?:\n[ \t].*)*)", headers, re.I | re.M)
+    return " ".join(m.group(1).split()) if m else ""
+
+
+def is_list(headers: str) -> bool:
+    """Mailing list, newsletter or bulk mail (not written to you personally)."""
+    import re
+
+    if re.search(r"^(List-Id|List-Unsubscribe|List-Post|X-Campaign|X-Mailchimp)", headers, re.I | re.M):
+        return True
+    return bool(re.search(r"^Precedence:\s*(bulk|list|junk)", headers, re.I | re.M))
+
+
+def direct_to(m: dict, me: list[str]) -> bool:
+    """Sent to you personally: not a list, and your address is in To or Cc."""
+    rcpt = (m["to"] + " " + m["cc"]).lower()
+    return not m["list"] and any(a.lower() in rcpt for a in me)
 
 
 def sender_name(s: str) -> str:
@@ -136,7 +166,8 @@ if __name__ == "__main__":
         sys.exit(1)
     accts = _settings().get("BRIEF_MAIL_ACCOUNTS", "") or "all accounts (set BRIEF_MAIL_ACCOUNTS to limit)"
     print(f"Reading: {accts}")
-    print(f"{len(msgs)} unread or flagged in the last 24 h")
-    for m in msgs[:20]:
-        flag = "F" if m["flagged"] else " "
-        print(f"  {flag} {sender_name(m['from'])[:28]:28}  {m['subject'][:70]}")
+    me = [a.strip() for a in _settings().get("BRIEF_MAIL_ACCOUNTS", "").split(",") if "@" in a]
+    print(f"{len(msgs)} received in the last 24 h  (D = direct to you, L = list/newsletter)")
+    for m in msgs[:40]:
+        kind = "D" if direct_to(m, me) else ("L" if m["list"] else " ")
+        print(f"  {kind} {sender_name(m['from'])[:28]:28}  {m['subject'][:70]}")
