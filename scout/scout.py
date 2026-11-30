@@ -6,7 +6,8 @@
                                       overnight, or when the Mac is idle on power; pauses
                                       and resumes later if you come back mid-run;
                                       never starts on Saturday or Sunday
-  python scout.py gen <repo> <out>    (internal) generate answers for one model
+  python scout.py gen <repo> <out>    (internal) generate answers for one model with mlx-lm
+  python scout.py gen-omlx <repo> <out>  (internal) same, through oMLX (oQ and newer formats)
   python scout.py rescore <month>     re-judge and rebuild a scorecard (e.g. 2026-12)
 
 Everything it writes goes to ~/.local-ai/evals/<YYYY-MM>/, outside the repo.
@@ -21,6 +22,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from itertools import zip_longest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -70,30 +72,79 @@ def model_size_gb(repo: str) -> float | None:
     return round(total / 1e9, 1) if total else None
 
 
-def arch_supported(repo: str) -> tuple[bool, str]:
-    """Does the installed mlx-lm know this model's architecture? Checked before downloading."""
-    try:
-        import importlib.util
+KNOWN_QUANT_MODES = {"affine", "mxfp4", "mxfp8", "nvfp4"}
 
-        import mlx_lm  # noqa: F401
-    except Exception:
-        return True, ""  # can't tell here (not on the Mac); gen will find out
+
+def preflight(repo: str) -> tuple[str | None, str]:
+    """Which runtime can test this model: "mlx" (plain mlx-lm), "omlx", or None (skip, with why).
+
+    Checked from config.json before any download. Catches the ways challengers failed
+    in past runs: custom Python code (trust_remote_code), oMLX's own oQ quantisation
+    (oMLX runs it, plain mlx-lm can't), other unknown formats, and model types the
+    installed mlx-lm doesn't know yet (oMLX often ships support sooner).
+    """
     try:
         import httpx
 
         r = httpx.get(f"https://huggingface.co/{repo}/resolve/main/config.json", timeout=20,
                       follow_redirects=True)
         r.raise_for_status()
-        mt = r.json().get("model_type", "")
+        cfg = r.json()
     except Exception:
-        return True, ""
+        return "mlx", ""  # can't tell; gen will find out
+    if cfg.get("auto_map"):
+        return None, "needs custom model code"
+    q = cfg.get("quantization") or cfg.get("quantization_config") or {}
+    if re.search(r"(^|[-_])oq[\d.]+", repo.split("/")[-1], re.I) or "oq" in json.dumps(q).lower():
+        return "omlx", "oMLX oQ format"
+    if isinstance(q, dict):
+        mode = q.get("mode", "affine")
+        method = q.get("quant_method")
+        if mode not in KNOWN_QUANT_MODES or (method and method not in KNOWN_QUANT_MODES):
+            return None, f"non-standard quantisation ({method or mode})"
+    mt = cfg.get("model_type", "")
+    try:
+        import importlib
+        import importlib.util
+
+        importlib.invalidate_caches()
+        import mlx_lm  # noqa: F401
+    except Exception:
+        return "mlx", ""  # not on the Mac; gen will find out
     try:
         from mlx_lm.utils import MODEL_REMAPPING
         mt = MODEL_REMAPPING.get(mt, mt)
     except Exception:
         pass
-    ok = importlib.util.find_spec(f"mlx_lm.models.{mt.replace('-', '_')}") is not None
-    return ok, mt
+    if importlib.util.find_spec(f"mlx_lm.models.{mt.replace('-', '_')}") is None:
+        return "omlx", f"new model type '{mt}'"
+    return "mlx", ""
+
+
+def upgrade_mlx_lm() -> None:
+    """New model types land in mlx-lm every few weeks; update it before looking."""
+    import shutil
+
+    py = sys.executable
+    uv = shutil.which("uv") or next((u for u in ("/opt/homebrew/bin/uv", "/usr/local/bin/uv")
+                                      if Path(u).exists()), None)
+    cmd = ([uv, "pip", "install", "--python", py, "-q", "--upgrade", "mlx-lm"] if uv
+           else [py, "-m", "pip", "install", "-q", "--upgrade", "mlx-lm"])
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+        log("mlx-lm is up to date" if r.returncode == 0 else
+            f"mlx-lm upgrade skipped: {(r.stderr or r.stdout).strip()[-200:]}")
+    except Exception as e:
+        log(f"mlx-lm upgrade skipped: {e}")
+
+
+def family(repo: str) -> str:
+    """'mlx-community/flint-oQ4e' and 'mlx-community/flint-oQ5e' are one model at two sizes."""
+    name = repo.split("/")[-1].lower()
+    name = re.sub(r"[-_.](mlx|ud|instruct|it|chat)(?=[-_.]|$)", "", name)
+    name = re.sub(r"[-_.](\d+(\.\d+)?bit|q\d\w*|oq[\d.]+\w*|w\d+a\d+|affine\d*|g\d+|optiq)(?=[-_.]|$)",
+                  "", name)
+    return name.strip("-_.")
 
 
 def role_of(repo: str) -> str:
@@ -116,39 +167,132 @@ def note_skip(d: Path, repo: str, reason: str) -> None:
     f.write_text(json.dumps(items, indent=2))
 
 
+def llmfit_terms() -> list[str]:
+    """Model names llmfit (open source, MIT) recommends for this Mac, per workload.
+
+    llmfit knows which models fit the hardware and ranks them on quality, speed and
+    context; the scout then finds an MLX build and actually tests it. Optional: if
+    llmfit isn't installed (brew install llmfit), this returns nothing.
+    """
+    import shutil
+
+    exe = shutil.which("llmfit") or next((x for x in ("/opt/homebrew/bin/llmfit", "/usr/local/bin/llmfit")
+                                          if Path(x).exists()), None)
+    lf = CONFIG.get("llmfit", {})
+    if not exe or not lf.get("enabled", True):
+        return []
+    ok_fit = set(lf.get("fit_levels", ["perfect", "good"]))
+    terms: list[str] = []
+    for use in lf.get("use_cases", ["coding", "chat", "reasoning"]):
+        try:
+            r = subprocess.run([exe, "recommend", "--json", "--use-case", use, "--limit", str(lf.get("limit", 8))],
+                               capture_output=True, text=True, timeout=120)
+            data = json.loads(r.stdout)
+        except Exception as e:
+            log(f"llmfit {use}: {type(e).__name__}: {e}")
+            continue
+        models = data.get("models", []) if isinstance(data, dict) else data
+        for m in models or []:
+            if not isinstance(m, dict):
+                continue
+            fit = str(m.get("fit_level", "")).lower().replace(" ", "_")
+            if fit and fit not in ok_fit:
+                continue
+            name = str(m.get("name") or m.get("id") or "").split("/")[-1]
+            # "Qwen3-8B-MLX-4bit" -> "Qwen3-8B": search the model, then pick the MLX build
+            name = re.sub(r"(?i)[-_.](mlx|gguf|instruct|it|\d+bit|q\d\w*|awq|gptq|fp\d+|bf16)(?=[-_.]|$).*", "", name)
+            if name and name.lower() not in {t.lower() for t in terms}:
+                terms.append(name)
+    if terms:
+        log(f"llmfit suggests: {', '.join(terms)}")
+    return terms
+
+
 def discover() -> list[dict]:
+    """New MLX models from the trusted sources, best first, that plain mlx-lm can run."""
     since = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=CONFIG["lookback_days"])
     skip = seen_models() | set(CONFIG["champions"].values())
-    found, errors = [], 0
+    exclude_re = [re.compile(x, re.I) for x in CONFIG.get("exclude_regex", [])]
+    found, errors, queries = {}, 0, 0
     for author in CONFIG["sources"]:
-        try:
-            items = _get(f"{HF_API}/models", {"author": author, "sort": "createdAt", "direction": "-1",
-                                              "limit": "100"})
-        except Exception as e:
-            log(f"discover {author}: {e}")
-            errors += 1
-            continue
-        for m in items:
-            repo = m.get("id") or m.get("modelId", "")
-            name = repo.lower()
-            created = m.get("createdAt")
-            if not repo or repo in skip or not created:
+        # newest uploads, plus this month's most downloaded, so a big release that is
+        # a few weeks old isn't pushed out by hundreds of small re-uploads
+        for sort, limit in (("createdAt", 500), ("downloads", 200)):
+            queries += 1
+            try:
+                items = _get(f"{HF_API}/models", {"author": author, "sort": sort, "direction": "-1",
+                                                  "limit": str(limit), "full": "false"})
+            except Exception as e:
+                log(f"discover {author} ({sort}): {e}")
+                errors += 1
                 continue
-            if dt.datetime.fromisoformat(created.replace("Z", "+00:00")) < since:
-                continue
-            if "mlx" not in name and "mlx" not in [t.lower() for t in m.get("tags", [])]:
-                continue
-            if any(x in name for x in CONFIG["exclude"]):
-                continue
-            if m.get("pipeline_tag") not in (None, "text-generation"):
-                continue
-            found.append({"repo": repo, "created": created[:10], "downloads": m.get("downloads", 0),
-                          "likes": m.get("likes", 0), "role": role_of(repo)})
-    if errors == len(CONFIG["sources"]):
+            for m in items:
+                repo = m.get("id") or m.get("modelId", "")
+                name = repo.lower()
+                created = m.get("createdAt")
+                if not repo or repo in skip or repo in found or not created:
+                    continue
+                if dt.datetime.fromisoformat(created.replace("Z", "+00:00")) < since:
+                    continue
+                if "mlx" not in name and "mlx" not in [t.lower() for t in m.get("tags", [])]:
+                    continue
+                if any(x in name for x in CONFIG["exclude"]) or any(r.search(name) for r in exclude_re):
+                    continue
+                if m.get("pipeline_tag") not in (None, "text-generation"):
+                    continue
+                found[repo] = {"repo": repo, "created": created[:10], "downloads": m.get("downloads", 0),
+                               "likes": m.get("likes", 0), "role": role_of(repo)}
+    if errors == queries:
         raise RuntimeError("Hugging Face unreachable; will try again next night")
-    found.sort(key=lambda x: (x["downloads"] + 50 * x["likes"]), reverse=True)
+    ranked = sorted(found.values(), key=lambda x: (x["downloads"] + 50 * x["likes"]), reverse=True)
+    # models you asked for by name in config "also_test", whatever their age, go first;
+    # then llmfit's picks for your hardware and fresh uploads take turns
+    def search_mlx(term: str, why: str) -> dict | None:
+        best = None
+        for author in CONFIG["sources"]:
+            try:
+                items = _get(f"{HF_API}/models", {"author": author, "search": term, "sort": "downloads",
+                                                  "direction": "-1", "limit": "30"})
+            except Exception:
+                continue
+            for m in items:
+                repo = m.get("id", "")
+                name = repo.lower()
+                if (not repo or repo in skip or "mlx" not in name + " ".join(m.get("tags", [])).lower()
+                        or any(x in name for x in CONFIG["exclude"]) or any(r.search(name) for r in exclude_re)):
+                    continue
+                if best is None or m.get("downloads", 0) > best.get("downloads", 0):
+                    best = m
+        if not best:
+            return None
+        return {"repo": best["id"], "created": (best.get("createdAt") or "")[:10],
+                "downloads": best.get("downloads", 0), "likes": best.get("likes", 0),
+                "role": role_of(best["id"]), "source": why}
+
+    picks: list[dict] = []
+    for term in CONFIG.get("also_test", []):
+        m = search_mlx(term, f"also_test '{term}'")
+        if m:
+            picks.append(m)
+        else:
+            log(f"  also_test '{term}': no MLX build found (or already tested)")
+    suggested = [m for t in llmfit_terms() if (m := search_mlx(t, f"llmfit '{t}'"))]
+    taken = {m["repo"] for m in picks}
+    for a, b in zip_longest(suggested, ranked):
+        for m in (a, b):
+            if m and m["repo"] not in taken:
+                picks.append(m)
+                taken.add(m["repo"])
+    ranked = picks
     fits = []
-    for m in found[:25]:
+    families = {family(c) for c in CONFIG["champions"].values()}  # another build of a champion isn't new
+    want = CONFIG["max_challengers"] + CONFIG.get("backup_challengers", 3)
+    for m in ranked[:40]:
+        if len(fits) >= want:
+            break
+        fam = family(m["repo"])
+        if fam in families:
+            continue  # already have the most popular size of this model
         gb = model_size_gb(m["repo"])
         if gb is None or gb > CONFIG["max_model_gb"]:
             continue
@@ -156,12 +300,14 @@ def discover() -> list[dict]:
             log(f"  skip {m['repo']}: {gb} GB is too small to challenge your champions")
             SKIPPED.append({"repo": m["repo"], "reason": f"too small ({gb} GB)"})
             continue
-        ok, arch = arch_supported(m["repo"])
-        if not ok:
-            log(f"  skip {m['repo']}: mlx-lm can't run '{arch}' models yet (setup.sh upgrades it)")
-            SKIPPED.append({"repo": m["repo"], "reason": f"mlx-lm can't run '{arch}' models yet"})
+        runtime, why = preflight(m["repo"])
+        if not runtime:
+            log(f"  skip {m['repo']}: {why}")
+            SKIPPED.append({"repo": m["repo"], "reason": why})
             continue
         m["size_gb"] = gb
+        m["runtime"] = runtime
+        families.add(fam)
         fits.append(m)
     return fits
 
@@ -202,6 +348,64 @@ def gen(repo: str, out: Path) -> int:
         "median_tps": sorted(tps)[len(tps) // 2] if tps else 0,
         "results": results}, indent=2))
     return 0
+
+
+def gen_omlx(repo: str, out: Path) -> int:
+    """Same tasks as gen(), through the oMLX server (for formats only oMLX can load).
+
+    Downloads into the Hugging Face cache, which oMLX reads, then starts oMLX with
+    nothing else loaded. Leaves oMLX stopped again for the next model.
+    """
+    import signal
+
+    import httpx
+    from huggingface_hub import snapshot_download
+
+    # a pause (SIGTERM from run()) still runs the finally below and stops oMLX
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(3))
+    snapshot_download(repo)
+    subprocess.run([str(OMLX), "start"], capture_output=True)
+    try:
+        for _ in range(120):
+            if omlx_ready():
+                break
+            time.sleep(2)
+        else:
+            print("RuntimeError: oMLX did not start", file=sys.stderr)
+            return 1
+        key, mid = omlx_key(), omlx_id(repo)
+        hdr = {"Authorization": f"Bearer {key}"} if key else {}
+        ids = [m["id"] for m in httpx.get(f"{OMLX_URL}/v1/models", headers=hdr, timeout=10).json().get("data", [])]
+        if mid not in ids:
+            print(f"RuntimeError: oMLX does not list {mid} after download", file=sys.stderr)
+            return 1
+        results, tps, load_s = [], [], None
+        for task in TASKS:
+            start = time.time()
+            r = httpx.post(f"{OMLX_URL}/v1/chat/completions", headers=hdr, timeout=900, json={
+                "model": mid, "max_tokens": CONFIG["max_tokens"], "temperature": 0.7,
+                "chat_template_kwargs": {"enable_thinking": False},
+                "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": task["prompt"]}]})
+            r.raise_for_status()
+            secs = time.time() - start
+            body = r.json()
+            n = (body.get("usage") or {}).get("completion_tokens", 0)
+            if load_s is None:
+                load_s = round(secs, 1)  # first call includes loading the model
+            results.append({"id": task["id"], "seconds": round(secs, 1),
+                            "output": strip_think(body["choices"][0]["message"]["content"] or ""),
+                            "tps": round(n / secs, 1) if secs else 0.0})
+            tps.append(results[-1]["tps"])
+            log(f"  {task['id']}: {results[-1]['seconds']}s (oMLX)")
+        gb = model_size_gb(repo) or 0
+        out.write_text(json.dumps({
+            "repo": repo, "runtime": "omlx", "load_seconds": load_s or 0,
+            "peak_memory_gb": gb,  # model size; oMLX doesn't report peak memory
+            "median_tps": sorted(tps[1:] or tps)[len(tps[1:] or tps) // 2] if tps else 0,
+            "results": results}, indent=2))
+        return 0
+    finally:
+        subprocess.run([str(OMLX), "stop"], capture_output=True)
 
 
 # ---------------------------------------------------------------- scoring
@@ -365,7 +569,7 @@ def write_scorecard(d: Path, candidates: list[dict], scores: dict, judged: bool)
     champs = CONFIG["champions"]
     lines = [f"# Model scout: {d.name}", ""]
     if not candidates:
-        lines += ["No new MLX models that fit this month. Champions stay.", ""]
+        lines += ["No new MLX models that fit this month.", ""]
     wins = []
     rows, win_items = [], []
     lines += ["| Model | Role | Overall | Coding | Research | Architecture | Format | tok/s | Peak GB | Verdict |",
@@ -374,6 +578,13 @@ def write_scorecard(d: Path, candidates: list[dict], scores: dict, judged: bool)
         role = next((r for r, c in champs.items() if c == repo), None)
         tag = f"champion ({role})" if role else ""
         v = ""
+        if role == "chat" and champs["code"] != repo and scores.get(champs["code"]):
+            # your chat model may now out-code the dedicated coder (both are on disk already)
+            won, why = verdict(s, scores[champs["code"]], "code")
+            v = f"{'WIN ' if won else ''}vs code champion: {why}"
+            if won:
+                wins.append(f"{repo} beats the code champion ({why})")
+                win_items.append({"repo": repo, "role": "code", "why": why, "id": omlx_id(repo)})
         if not role:
             m = next((c for c in candidates if c["repo"] == repo), {"role": role_of(repo)})
             # coder models compete for coding; general models for both jobs
@@ -447,6 +658,32 @@ def user_back(watch: bool) -> bool:
     return watch and not in_night() and idle_seconds() < IDLE_BACK_S
 
 
+def skipped_list(d: Path) -> list[dict]:
+    f = d / "skipped.json"
+    return json.loads(f.read_text()) if f.exists() else []
+
+
+def failure_reason(rc: int, errf: Path) -> str:
+    """A short, plain reason for the brief, from the gen process's exit and stderr."""
+    try:
+        err = errf.read_text(errors="replace")
+    except Exception:
+        err = ""
+    if err:
+        sys.stderr.write(err[-4000:])  # keep the detail in scout.log
+    if rc in (-9, 137):
+        return "ran out of memory"
+    if "trust_remote_code" in err:
+        return "needs custom model code"
+    if "parameters not in model" in err or "Missing parameters" in err:
+        return "non-standard weight format"
+    m = re.search(r"Model type (\S+) not supported", err)
+    if m:
+        return f"mlx-lm can't run '{m.group(1)}' models yet"
+    last = [x for x in err.splitlines() if re.match(r"^\w*(Error|Exception)\b", x)]
+    return f"failed to load or run ({last[-1][:100]})" if last else "failed to load or run"
+
+
 def run(force_now: bool = False, watch: bool = False) -> int:
     """watch=True: started because the Mac was idle; stop cleanly if the user returns."""
     d = month_dir()
@@ -458,9 +695,10 @@ def run(force_now: bool = False, watch: bool = False) -> int:
         cands = json.loads((d / "candidates.json").read_text())
         log("Resuming this month's run")
     else:
+        upgrade_mlx_lm()
         log("Discovering new MLX models")
         try:
-            cands = discover()[: CONFIG["max_challengers"]]
+            cands = discover()
         except RuntimeError as e:
             log(str(e))
             return 1
@@ -468,14 +706,19 @@ def run(force_now: bool = False, watch: bool = False) -> int:
         for x in SKIPPED:
             note_skip(d, x["repo"], x["reason"])
     for c in cands:
-        log(f"  candidate {c['repo']} ({c['role']}, {c['size_gb']} GB)")
+        log(f"  candidate {c['repo']} ({c['role']}, {c['size_gb']} GB, runs on {c.get('runtime', 'mlx')})")
     if not cands:
         write_scorecard(d, [], {}, False)
         log("No new candidates")
         return 0
 
-    # both champions every time: a general model can also beat the coder at coding
-    models = list(dict.fromkeys(CONFIG["champions"].values())) + [c["repo"] for c in cands]
+    # both champions every time: a general model can also beat the coder at coding.
+    # Challengers are tried best first until max_challengers have run; one that fails
+    # to load makes room for the next instead of wasting the month.
+    champions = list(dict.fromkeys(CONFIG["champions"].values()))
+    models = champions + [c["repo"] for c in cands]
+    need = CONFIG["max_challengers"]
+    runtime_of = {c["repo"]: c.get("runtime", "mlx") for c in cands}
 
     from huggingface_hub import scan_cache_dir
 
@@ -488,13 +731,21 @@ def run(force_now: bool = False, watch: bool = False) -> int:
     try:
         for repo in models:
             out = d / f"gen-{omlx_id(repo)}.json"
+            done = sum((d / f"gen-{omlx_id(c['repo'])}.json").exists() for c in cands)
+            if repo not in champions and done >= need:
+                break
             if out.exists():
                 continue
+            if any(x["repo"] == repo for x in skipped_list(d)):
+                continue  # failed earlier in this month's run
             if user_back(watch):
                 interrupted = True
                 break
             log(f"Generating with {repo}")
-            proc = subprocess.Popen([sys.executable, __file__, "gen", repo, str(out)])
+            errf = d / ".gen-stderr.txt"
+            with errf.open("w") as ef:
+                cmd = "gen-omlx" if runtime_of.get(repo) == "omlx" else "gen"
+                proc = subprocess.Popen([sys.executable, __file__, cmd, repo, str(out)], stderr=ef)
             while proc.poll() is None:
                 time.sleep(20)
                 if user_back(watch):
@@ -510,8 +761,10 @@ def run(force_now: bool = False, watch: bool = False) -> int:
             if interrupted:
                 break
             if proc.returncode != 0:
-                log(f"  failed: {repo}")
-                note_skip(d, repo, "failed to load or run")
+                why = failure_reason(proc.returncode, errf)
+                log(f"  failed: {repo}: {why}")
+                note_skip(d, repo, why)
+            errf.unlink(missing_ok=True)
     finally:
         if was_running:
             subprocess.run([str(OMLX), "start"], capture_output=True)
@@ -534,7 +787,10 @@ def run(force_now: bool = False, watch: bool = False) -> int:
             log(f"Removed {len(drop)} downloaded challenger(s) that did not win")
     except Exception as e:
         log(f"cleanup skipped: {e}")
-    seen = seen_models() | {c["repo"] for c in cands}
+    # only challengers that actually ran or failed; untested backups get another chance
+    failed = {x["repo"] for x in skipped_list(d)}
+    seen = seen_models() | {c["repo"] for c in cands
+                            if (d / f"gen-{omlx_id(c['repo'])}.json").exists() or c["repo"] in failed}
     (EVALS / "seen.json").write_text(json.dumps(sorted(seen), indent=2))
     return 0
 
@@ -645,6 +901,8 @@ def main(argv: list[str]) -> int:
         return auto()
     if cmd == "gen":
         return gen(argv[1], Path(argv[2]))
+    if cmd == "gen-omlx":
+        return gen_omlx(argv[1], Path(argv[2]))
     if cmd == "rescore":
         rescore(argv[1] if len(argv) > 1 else f"{dt.date.today():%Y-%m}")
         return 0

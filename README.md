@@ -65,7 +65,7 @@ Then ask Jan or OpenCode things like "search the web for the latest OpenShift AI
 
 ## Monthly model scout (Phase 3)
 
-Once a month the scout looks for new open-weight MLX models (mlx-community, lmstudio-community and unsloth) that fit in 30 GB. It tests up to two of them against your champions on a 20-task set (`evals/tasks.json`):
+Once a month the scout looks for new open-weight MLX models (mlx-community, lmstudio-community and unsloth) that fit in 30 GB. It tests up to three of them against your champions on a 20-task set (`evals/tasks.json`):
 
 - coding: 8 tasks checked by unit tests
 - research: 4 tasks that answer from a given passage
@@ -88,7 +88,9 @@ scripts/scout.sh run        # run now (30-60 min)
 scripts/scout.sh last       # latest scorecard
 ```
 
-It skips models under 8 GB (too small to replace a 30B-class model) and models whose architecture your mlx-lm can't run yet, before downloading anything. Both champions are tested every run, and a general model can win the coding job too. Champions, size limits and the win rules live in `config/scout.json`.
+Where candidates come from, best first: models you name in `also_test` in `config/scout.json`; [llmfit](https://github.com/AlexsJones/llmfit)'s picks for this Mac per workload (coding, chat, reasoning), if it's installed (`brew install llmfit`, MIT); and the most popular new uploads from the last 45 days. Only one size of each model is tested, and uncensored fine-tunes and merges are left out.
+
+Before downloading, it reads each model's config: models that need custom Python code or an unknown quantisation are skipped, and models in oMLX's own oQ format (or a model type your mlx-lm doesn't know yet) are tested through oMLX instead. It updates mlx-lm first, so new model types work as soon as mlx-lm supports them. If a candidate still fails to load, the next one takes its place, and the brief says why it failed. Under 8 GB is too small to replace a 30B-class model. Both champions are tested every run, and your chat model can take the coding job too. Champions, sources, size limits and the win rules live in `config/scout.json`.
 
 ## Morning brief (Phase 4)
 
