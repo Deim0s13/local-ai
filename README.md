@@ -20,7 +20,7 @@ cd ~/Projects/local-ai
 - starts oMLX and picks the coding and chat models from what it serves
 - installs OpenCode and writes `~/.config/opencode/opencode.json` from `config/opencode.template.json`
 - installs Jan
-- loads a launchd job that runs `brew update` and `brew upgrade --greedy` on weekdays at 09:30 (if the Mac is asleep then, it runs once on wake; Saturday and Sunday are skipped, `scripts/brew-daily.sh --force` runs it anyway)
+- loads a launchd job that runs `brew update` and `brew upgrade --greedy` on weekdays at 08:45 (if the Mac is asleep then, it runs once on wake; Saturday and Sunday are skipped, `scripts/brew-daily.sh --force` runs it anyway)
 
 To choose models yourself, run `CODE_MODEL=<id> CHAT_MODEL=<id> ./setup.sh`, using ids from `./scripts/check.sh`.
 
@@ -92,9 +92,9 @@ It skips models under 8 GB (too small to replace a 30B-class model) and models w
 
 ## Morning brief (Phase 4)
 
-At 09:30 every weekday your Mac builds a short news brief: New Zealand, world, tech and AI, business and sport. Headlines come from RSS feeds (the list from newsbrief) plus your SearXNG for the last day. Stories several outlets carry come first. Your chat model summarises them in the style of your profile. If the brew job left anything that needs your password, it's at the top. The morning after a model scout run, it also shows a **Model check** section: the verdict, a score table, skipped models and the exact switch command if something won.
+At 09:00 every weekday your Mac builds a short news brief: New Zealand, world, tech and AI, business and sport. Headlines come from RSS feeds (the list from newsbrief) plus your SearXNG for the last day. Stories several outlets carry come first. Your chat model summarises them in the style of your profile. If the brew job left anything that needs your password, it's at the top. The morning after a model scout run, it also shows a **Model check** section: the verdict, a score table, skipped models and the exact switch command if something won.
 
-When it's ready, a notification appears; click it to open the page. The page always lives at `~/.local-ai/briefs/latest.html`, with the past week in a sidebar, so you can pin it as a browser tab. It refreshes itself when you come back to it. `scripts/brief.sh open` opens it too. Nothing leaves your Mac apart from fetching the news, and no accounts are needed. If the Mac was asleep at 09:30, it runs when it wakes. Saturday and Sunday are skipped; `scripts/brief.sh run` still works by hand.
+When it's ready, a notification appears; click it to open the page. The page always lives at `~/.local-ai/briefs/latest.html`, with the past week in a sidebar, so you can pin it as a browser tab. It refreshes itself when you come back to it. `scripts/brief.sh open` opens it too. Nothing leaves your Mac apart from fetching the news, and no accounts are needed. If the Mac was asleep at 09:00, it runs when it wakes. Saturday and Sunday are skipped; `scripts/brief.sh run` still works by hand.
 
 ```sh
 scripts/brief.sh run      # build today's brief now (2-5 min)

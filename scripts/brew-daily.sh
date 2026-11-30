@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Daily Homebrew update and greedy upgrade, run by launchd at 09:30.
+# Daily Homebrew update and greedy upgrade, run by launchd at 08:45.
 # Skips Saturday and Sunday; run `scripts/brew-daily.sh --force` to run anyway.
 # - Answers "yes" to any confirmation prompt, never waits for input.
 # - Apps whose installers need your password can't be done unattended:
