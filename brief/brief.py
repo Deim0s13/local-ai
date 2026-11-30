@@ -551,96 +551,9 @@ def icon_link() -> str:
 
 
 def md_to_html(md: str, title: str, nav: list[tuple[str, str, bool]] = ()) -> str:
-    def inline(s: str) -> str:
-        s = html.escape(s)
-        s = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", s)
-        s = re.sub(r"\[([^\]]+)\]\((https?://[^)\s]+)\)", r'<a href="\2">\1</a>', s)
-        s = re.sub(r"`([^`]+)`", r"<code>\1</code>", s)
-        return re.sub(r"(?<!\w)_(.+?)_(?!\w)", r"<em>\1</em>", s)
+    from page import render_page
 
-    body, in_list, in_code, in_table = [], False, False, False
-    for line in md.splitlines():
-        if line.startswith("|") and not in_code:
-            cells = [c.strip() for c in line.strip().strip("|").split("|")]
-            if all(re.fullmatch(r":?-+:?", c) for c in cells):
-                continue
-            if not in_table:
-                body.append('<div class="tbl"><table>')
-                in_table, tag = True, "th"
-            else:
-                tag = "td"
-            body.append("<tr>" + "".join(f"<{tag}>{inline(c)}</{tag}>" for c in cells) + "</tr>")
-            continue
-        if in_table:
-            body.append("</table></div>")
-            in_table = False
-        if line.startswith("```"):
-            body.append("</pre>" if in_code else "<pre>")
-            in_code = not in_code
-            continue
-        if in_code:
-            body.append(html.escape(line))
-            continue
-        if line.startswith("- ") and not in_list:
-            body.append("<ul>")
-            in_list = True
-        elif not line.startswith("- ") and in_list:
-            body.append("</ul>")
-            in_list = False
-        if line.startswith("# "):
-            body.append(f"<h1>{inline(line[2:])}</h1>")
-        elif line.startswith("### "):
-            body.append(f"<h3>{inline(line[4:])}</h3>")
-        elif line.startswith("## "):
-            body.append(f"<h2>{inline(line[3:])}</h2>")
-        elif line.startswith("- "):
-            body.append(f"<li>{inline(line[2:])}</li>")
-        elif line.strip():
-            body.append(f"<p>{inline(line)}</p>")
-    if in_list:
-        body.append("</ul>")
-    if in_table:
-        body.append("</table></div>")
-    side = "".join(f'<a href="{href}"{" class=on" if on else ""}>{html.escape(label)}</a>'
-                   for label, href, on in nav)
-    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>{html.escape(title)}</title>
-<meta http-equiv="refresh" content="3600">
-{icon_link()}
-<script>
-// a pinned tab picks up a new brief when you come back to it
-const loaded = Date.now();
-addEventListener("visibilitychange", () => {{
-  if (document.visibilityState === "visible" && Date.now() - loaded > 10 * 60 * 1000) location.reload();
-}});
-</script>
-<style>
-:root {{ --bg:#fbfaf7; --fg:#1d1d1f; --muted:#6e6e73; --accent:#b4231f; --line:#e5e3dd; }}
-@media (prefers-color-scheme: dark) {{ :root {{ --bg:#17171a; --fg:#ececf0; --muted:#9a9aa2; --accent:#ff6b5e; --line:#2c2c31; }} }}
-body {{ background:var(--bg); color:var(--fg); font:17px/1.55 -apple-system, system-ui, sans-serif; margin:0; }}
-.wrap {{ display:flex; gap:40px; max-width:980px; margin:0 auto; padding:32px 16px 64px; }}
-nav {{ flex:0 0 150px; position:sticky; top:32px; align-self:flex-start; font-size:14px; }}
-nav b {{ display:block; color:var(--muted); font-weight:600; margin-bottom:8px; }}
-nav a {{ display:block; padding:4px 0; text-decoration:none; }} nav a.on {{ color:var(--accent); font-weight:600; }}
-main {{ flex:1; min-width:0; max-width:720px; }}
-@media (max-width:760px) {{ .wrap {{ flex-direction:column; gap:12px; }}
-  nav {{ position:static; display:flex; flex-wrap:wrap; gap:4px 14px; }} nav b {{ width:100%; margin:0; }} }}
-h1 {{ font-size:28px; margin:0 0 12px; }}
-h2 {{ font-size:15px; text-transform:uppercase; letter-spacing:.06em; color:var(--accent);
-      border-top:1px solid var(--line); padding-top:20px; margin-top:28px; }}
-ul {{ padding-left:20px; }} li {{ margin:0 0 12px; }}
-a {{ color:var(--muted); }} em {{ color:var(--muted); font-size:14px; }}
-h3 {{ font-size:17px; margin:22px 0 8px; }}
-.tbl {{ overflow-x:auto; }} table {{ border-collapse:collapse; font-size:14px; width:100%; }}
-th, td {{ text-align:left; padding:6px 10px; border-bottom:1px solid var(--line); white-space:nowrap; }}
-th {{ color:var(--muted); font-weight:600; }}
-pre {{ background:var(--line); padding:10px 12px; border-radius:6px; overflow-x:auto; }}
-</style></head><body><div class="wrap">
-<nav><b>Past week</b>{side}</nav>
-<main>
-{chr(10).join(body)}
-</main></div></body></html>
-"""
+    return render_page(md, title, nav, [sec["name"] for sec in CONFIG["sections"]], icon_link())
 
 
 def notify(page: Path, text: str) -> None:
