@@ -775,6 +775,28 @@ def run(force: bool = False) -> int:
     return 0
 
 
+def wait_for_network(max_wait: int = 600, step: int = 15) -> bool:
+    """launchd often fires the job the moment the Mac wakes, before Wi-Fi is back.
+    Wait (up to 10 minutes) until a news host resolves and answers, instead of
+    failing every feed in the first few seconds."""
+    import socket
+    waited = 0
+    while True:
+        try:
+            socket.create_connection(("feeds.bbci.co.uk", 443), timeout=5).close()
+            if waited:
+                log(f"network back after {waited}s")
+            return True
+        except OSError:
+            if waited >= max_wait:
+                log(f"still offline after {waited}s")
+                return False
+            if not waited:
+                log("waiting for network (Mac probably just woke)")
+            time.sleep(step)
+            waited += step
+
+
 def main(argv: list[str]) -> int:
     cmd = argv[0] if argv else "help"
     if cmd == "run":
@@ -782,7 +804,15 @@ def main(argv: list[str]) -> int:
     if cmd == "auto":
         if dt.date.today().weekday() >= 5:
             return 0  # weekend: the work Mac is off duty; `run` still works by hand
-        return run(force=False)
+        if (NOTES / f"{dt.date.today()}.md").exists():
+            return run(force=False)  # already done today: logs and skips
+        wait_for_network()
+        rc = run(force=False)
+        if rc == 1:  # nothing fetched: give the network one more chance
+            log("no news on first try: retrying in 5 minutes")
+            time.sleep(300)
+            rc = run(force=False)
+        return rc
     print(__doc__)
     return 2
 

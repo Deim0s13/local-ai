@@ -25,6 +25,13 @@ trap 'rm -f "$RUN_LOG"' EXIT
 BREW="$(command -v brew || echo /opt/homebrew/bin/brew)"
 NOW="$(date '+%Y-%m-%d %H:%M')"
 
+# launchd runs a missed 08:45 job the moment the Mac wakes, before Wi-Fi is back:
+# wait up to 10 minutes for github.com so brew update doesn't fail straight away.
+for _ in $(seq 40); do
+  curl -s --max-time 5 -o /dev/null https://github.com && break
+  sleep 15
+done
+
 "$BREW" update >>"$RUN_LOG" 2>&1 </dev/null
 urc=$?
 before="$("$BREW" outdated --greedy --quiet 2>/dev/null </dev/null | sort)"
