@@ -685,7 +685,7 @@ def write_scorecard(d: Path, candidates: list[dict], scores: dict, judged: bool)
     if wins:
         lines += ["## Recommended switch", ""] + [f"- {w}" for w in wins] + [
             "", "To switch, press Switch in the brief's Model check card, or run "
-                "`scripts/models.sh switch code|chat <repo>` (undo: `scripts/models.sh undo code|chat`)."]
+                "`local-ai models switch code|chat <repo>` (undo: `local-ai models undo code|chat`)."]
     (d / "scorecard.md").write_text("\n".join(lines) + "\n")
     skipped = json.loads((d / "skipped.json").read_text()) if (d / "skipped.json").exists() else []
     (d / "summary.json").write_text(json.dumps(

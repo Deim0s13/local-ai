@@ -31,7 +31,7 @@ def _settings() -> dict:
     return out
 
 
-HELPER = HOME / "bin" / "local-ai-calendar"  # built by scripts/build-calendar-helper.sh
+HELPER = HOME / "bin" / "local-ai-calendar"  # built by `local-ai setup`
 
 
 def events(day: dt.date, days: int = 1) -> tuple[list[dict] | None, str]:
@@ -40,7 +40,7 @@ def events(day: dt.date, days: int = 1) -> tuple[list[dict] | None, str]:
     if sys.platform != "darwin":
         return None, "Calendar is only available on the Mac."
     if not HELPER.exists():
-        return None, "Calendar reader not built yet: run scripts/build-calendar-helper.sh"
+        return None, "Calendar reader not built yet: run local-ai setup"
     start = dt.datetime.combine(day, dt.time()).astimezone()
     end = start + dt.timedelta(days=days)
     try:
@@ -50,7 +50,7 @@ def events(day: dt.date, days: int = 1) -> tuple[list[dict] | None, str]:
         return None, "Calendar took too long to answer."
     if r.returncode == 2:
         return None, ("Calendar access is off. Turn on local-ai-calendar in System Settings > "
-                      "Privacy & Security > Calendars, then run scripts/brief.sh calendar.")
+                      "Privacy & Security > Calendars, then run local-ai brief calendar.")
     if r.returncode != 0:
         return None, f"Calendar could not be read: {r.stderr.strip()[:160]}"
     s = _settings()

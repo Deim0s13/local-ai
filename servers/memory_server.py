@@ -10,7 +10,7 @@ Two kinds of memory:
   chats  past Jan threads and OpenCode sessions, imported by `memory.sh import`
          (a weekday-evening launchd job runs it for you)
 
-CLI (used by scripts/memory.sh):
+CLI (used by `local-ai memory`):
   python memory_server.py add <text>          remember a fact
   python memory_server.py list                show saved facts with their ids
   python memory_server.py forget <id>         delete a fact

@@ -3,7 +3,7 @@
 Index:   ~/.local-ai/rag/index.sqlite   (outside the repo)
 Embeds:  sentence-transformers MiniLM (all-MiniLM-L6-v2 by default), on-device
 
-CLI (used by scripts/rag.sh):
+CLI (used by `local-ai rag`):
   python docs_server.py add <folder>...   index folders (re-run to refresh)
   python docs_server.py sync              refresh every indexed folder
   python docs_server.py remove <folder>   drop a folder from the index

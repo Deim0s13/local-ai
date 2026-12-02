@@ -7,7 +7,9 @@
   <key>ProgramArguments</key>
   <array>
     <string>/bin/bash</string>
-    <string>__REPO__/scripts/sync-jan-profile.sh</string>
+    <string>__BIN__</string>
+    <string>jan</string>
+    <string>sync</string>
   </array>
   <key>EnvironmentVariables</key>
   <dict>
