@@ -1,7 +1,52 @@
 # local-ai
 Local Claude-style AI setup on Apple silicon, open-source stack
 
-Jan is the desktop chat (Claude Desktop), OpenCode is the coding agent (Claude Code), and oMLX serves the open-weight models on one local endpoint.
+Jan is the desktop chat (Claude Desktop), OpenCode is the coding agent (Claude Code), and oMLX serves the open-weight models on one local endpoint. Everything runs on one MacBook Pro (M4 Pro, 48 GB), on open-source tools, and listens on 127.0.0.1 only.
+
+## How it fits together
+
+```mermaid
+flowchart TB
+  subgraph apps["What you use"]
+    jan["<b>Jan</b><br/>desktop chat, your 'Patrick' assistant"]
+    oc["<b>OpenCode</b><br/>coding agent in Terminal"]
+    brief["<b>Morning brief</b><br/>news, calendar, email, brew<br/>live page 127.0.0.1:8765"]
+  end
+  subgraph tools["Shared MCP tools"]
+    research["<b>research</b><br/>web_search, fetch_page"]
+    docs["<b>docs</b><br/>search_docs over your folders"]
+    memory["<b>memory</b><br/>remember, recall"]
+  end
+  omlx["<b>oMLX</b> on 127.0.0.1:8000<br/>one OpenAI-compatible endpoint"]
+  chat["<b>Chat model</b><br/>Qwen3.6-35B-A3B 4-bit"]
+  code["<b>Coding model</b><br/>KAT-Coder-V2.5-Dev 4-bit"]
+  searx["<b>SearXNG</b> in Podman<br/>127.0.0.1:8888"]
+  home[("<b>~/.local-ai</b><br/>profile, memory, docs index,<br/>briefs, scorecards, logs")]
+  scout["<b>Model scout</b><br/>monthly test, Switch / Undo"]
+
+  jan --> tools
+  oc --> tools
+  apps --> omlx
+  omlx --> chat
+  omlx --> code
+  research --> searx
+  brief --> searx
+  docs --> home
+  memory --> home
+  scout -. tests and switches .-> omlx
+```
+
+Behind it, `local-ai auto` runs every 3 minutes on weekdays: it restarts oMLX, SearXNG and the brief page if they're down, and runs brew and the brief once a day as soon as there's a network.
+
+| Piece | Where | Started by |
+|---|---|---|
+| oMLX model server | 127.0.0.1:8000 | watchdog (restarts it after sleep) |
+| SearXNG web search | Podman, 127.0.0.1:8888 | watchdog |
+| Brief page and its buttons | 127.0.0.1:8765 | launchd, kept alive |
+| research, docs, memory tools | started by Jan and OpenCode on demand | |
+| Your data | `~/.local-ai/`, never in this repo | |
+
+The models shown are today's picks; `local-ai models show` gives the current ones.
 
 ## One command: `local-ai`
 
@@ -35,7 +80,7 @@ Also scheduled: chat import into memory at 18:00, the monthly model scout, and t
 3. For the API key, paste the output of `jq -r .auth.api_key ~/.omlx/settings.json`. Jan stores it in its own app data, not here.
 4. Add the chat model id that `local-ai status` lists, then edit that model (pencil icon) and switch on **Tools**. Without it Jan never calls the research or docs tools.
 5. Create an assistant for yourself in Jan, then run `local-ai jan`. From then on its instructions stay in sync with `~/.local-ai/profile/about-me.md`: every save of that file updates Jan automatically. Quit and reopen Jan to load a change (a notification reminds you). With more than one custom assistant, set `JAN_ASSISTANT` in `~/.local-ai/settings.env`.
-6. Until Phase 2, leave Jan's built-in MCP or search tools off, so answers come only from the model.
+6. Leave Jan's own built-in search tools off, so it uses the local research, docs and memory tools instead.
 
 ### Use it
 
@@ -44,7 +89,7 @@ Also scheduled: chat import into memory at 18:00, the monthly model scout, and t
 - Profile: edit `~/.local-ai/profile/about-me.md`. OpenCode reads it on every session; Jan is synced on every save (log: `~/.local-ai/logs/profile-sync.log`).
 - Brew log: `~/.local-ai/logs/brew.log` (`local-ai logs brew`).
 
-## Research and your documents (Phase 2)
+## Research and your documents
 
 Both Jan and OpenCode get two local MCP tool servers, which `local-ai setup` installs and registers:
 
@@ -65,7 +110,7 @@ Supported files: Markdown, text, PDF, Word, PowerPoint, Excel and HTML. The inde
 
 Then ask Jan or OpenCode things like "search the web for the latest OpenShift AI release and summarise it" or "what do my docs say about ticket enrichment?". Quit and reopen Jan after `local-ai setup` so it loads the new tools.
 
-## Monthly model scout (Phase 3)
+## Monthly model scout
 
 Once a month the scout looks for new open-weight MLX models (mlx-community, lmstudio-community and unsloth) that fit in 30 GB. It tests up to three of them against your champions on a 40-task set (`evals/tasks.json`):
 
@@ -99,7 +144,7 @@ Where candidates come from, best first: models you name in `also_test` in `confi
 
 Before downloading, it reads each model's config: models that need custom Python code or an unknown quantisation are skipped, and models in oMLX's own oQ format (or a model type your mlx-lm doesn't know yet) are tested through oMLX instead. It updates mlx-lm first, so new model types work as soon as mlx-lm supports them. If a candidate still fails to load, the next one takes its place, and the brief says why it failed. Under 8 GB is too small to replace a 30B-class model. Both champions are tested every run, and your chat model can take the coding job too. Champions, sources, size limits and the win rules live in `config/scout.json`.
 
-## Morning brief (Phase 4)
+## Morning brief
 
 Every weekday morning (see *What runs by itself*) your Mac builds a short news brief: New Zealand, world, tech and AI, business and sport. Headlines come from RSS feeds (the list from newsbrief) plus your SearXNG for the last day. Stories several outlets carry come first. Your chat model summarises them in the style of your profile. If the brew job left anything that needs your password, it's at the top. The morning after a model scout run, it also shows a **Model check** section: the verdict, a score table, skipped models and the exact switch command if something won.
 
@@ -117,7 +162,7 @@ Briefs are saved as `~/.local-ai/briefs/notes/<date>.md` (kept) and are added to
 
 **Switch to a better model.** When the scout finds a winner, the Model check card on the live page has a **Switch** button. It loads the new model in oMLX and checks it answers, backs up `~/.config/opencode/opencode.json`, then points OpenCode (coding) or the brief and scout (chat) at it. **Undo** goes back. Your picks live in `~/.local-ai/models.json` and override the champions in `config/scout.json`; `local-ai setup` follows them too. The same from Terminal: `local-ai models show`, `local-ai models switch code <repo>`, `local-ai models undo code`. Jan picks its model in its own menu, so after a chat switch choose the new one there.
 
-## Memory (Phase 5)
+## Memory
 
 Patrick remembers you in two ways, both on your Mac in `~/.local-ai/memory/`:
 
