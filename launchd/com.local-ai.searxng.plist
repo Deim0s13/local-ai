@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.local-ai.searxng</string>
+  <!-- Starts the Podman machine and SearXNG when you log in, so web search
+       (Jan, OpenCode and the morning brief) works after a restart. -->
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>__REPO__/scripts/searxng.sh</string>
+    <string>start</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>__HOME__/logs/searxng.log</string>
+  <key>StandardErrorPath</key>
+  <string>__HOME__/logs/searxng.log</string>
+  <key>RunAtLoad</key>
+  <true/>
+</dict>
+</plist>
