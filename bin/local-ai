@@ -21,6 +21,7 @@ SEARXNG_PORT=8888
 SEARXNG_NAME=local-ai-searxng
 SEARXNG_IMAGE=docker.io/searxng/searxng:latest
 BRIEF_PORT=8765
+JAN_PROXY_PORT=8001   # Jan -> this -> oMLX; turns thinking off for chat titles only
 [[ -f "$LOCAL_AI_HOME/settings.env" ]] && source "$LOCAL_AI_HOME/settings.env"
 BRIEF_PORT="${BRIEF_CLEAR_PORT:-$BRIEF_PORT}"
 JAN_DATA="${JAN_DATA:-$HOME/Library/Application Support/Jan/data}"
@@ -29,7 +30,7 @@ UID_="$(id -u)"
 STATE="$LOCAL_AI_HOME/state"   # done-today markers for the morning jobs
 DAILY_FROM="${DAILY_FROM:-07:00}"   # earliest time the morning jobs may run (settings.env)
 # launchd jobs, all in launchd/. The watchdog runs `local-ai auto` every 3 minutes on weekdays.
-JOBS="watchdog brief-clear memory-import model-scout profile-sync"
+JOBS="watchdog brief-clear jan-proxy memory-import model-scout profile-sync"
 OLD_JOBS="searxng brew-daily morning-brief"   # folded into the watchdog; removed by fix and setup
 
 mkdir -p "$LOGS"
@@ -46,6 +47,7 @@ omlx_key() { [[ -n "$OMLX_API_KEY" ]] && echo "$OMLX_API_KEY" || "$JQ" -r '.auth
 omlx_models() { local k; k="$(omlx_key)"; curl -fsS --noproxy '*' --max-time 3 ${k:+-H "Authorization: Bearer $k"} "$OMLX_URL/v1/models" 2>/dev/null; }
 searxng_up() { curl -fsS --noproxy '*' --max-time 3 "http://127.0.0.1:$SEARXNG_PORT/search?q=test&format=json" >/dev/null 2>&1; }
 brief_up() { curl -s --noproxy '*' --max-time 2 "http://127.0.0.1:$BRIEF_PORT/ping" >/dev/null 2>&1; }
+jan_proxy_up() { curl -fs --noproxy '*' --max-time 2 "http://127.0.0.1:$JAN_PROXY_PORT/proxy-ping" >/dev/null 2>&1; }
 scout_busy() { pgrep -f "scout/scout.py (run|gen|gen-omlx)" >/dev/null 2>&1 || [[ "$(launchctl print "gui/$UID_/com.local-ai.model-scout" 2>/dev/null | grep -c 'state = running')" -gt 0 ]]; }
 job_loaded() { launchctl print "gui/$UID_/com.local-ai.$1" >/dev/null 2>&1; }
 
@@ -110,14 +112,23 @@ start_brief_page() {
   say "Brief page: helper did not answer (log: $LOGS/brief-clear.log)"; return 1
 }
 
+start_jan_proxy() {
+  jan_proxy_up && return 0
+  say "Jan proxy: restarting it"
+  job_loaded jan-proxy && launchctl kickstart -k "gui/$UID_/com.local-ai.jan-proxy" >/dev/null 2>&1 || load_job jan-proxy
+  for _ in $(seq 15); do jan_proxy_up && { say "Jan proxy: up on http://127.0.0.1:$JAN_PROXY_PORT"; return 0; }; sleep 1; done
+  say "Jan proxy: did not answer (log: $LOGS/jan-proxy.log)"; return 1
+}
+
 cmd_start() {
   local rc=0 what="${1:-all}"
   case "$what" in
-    all)     start_omlx || rc=1; start_searxng || rc=1; start_brief_page || rc=1 ;;
+    all)     start_omlx || rc=1; start_jan_proxy || rc=1; start_searxng || rc=1; start_brief_page || rc=1 ;;
     omlx)    start_omlx || rc=1 ;;
     searxng) start_searxng || rc=1 ;;
     brief)   start_brief_page || rc=1 ;;
-    *) say "usage: local-ai start [omlx|searxng|brief]"; return 2 ;;
+    jan)     start_jan_proxy || rc=1 ;;
+    *) say "usage: local-ai start [omlx|jan|searxng|brief]"; return 2 ;;
   esac
   return $rc
 }
@@ -132,7 +143,7 @@ cmd_auto() {
   weekend && exit 0
   exec >>"$LOGS/watchdog.log" 2>&1
   ts() { date '+%F %T'; }
-  if ! { omlx_models >/dev/null && searxng_up && brief_up; }; then
+  if ! { omlx_models >/dev/null && jan_proxy_up && searxng_up && brief_up; }; then
     say "--- $(ts) something was down"; cmd_start all
   fi
   # Morning jobs: once a day, from DAILY_FROM, as soon as there is a working network
@@ -182,8 +193,8 @@ cmd_jobs() {
     [[ -f "$old" ]] && { launchctl bootout "gui/$UID_" "$old" 2>/dev/null; rm -f "$old"; say "  removed old job $j"; }
   done
   for j in $JOBS; do
-    # don't kill a job mid-run (the brief helper is always running, so it's fine to restart)
-    if [[ "$j" != brief-clear ]] && launchctl print "gui/$UID_/com.local-ai.$j" 2>/dev/null | grep -q 'state = running'; then
+    # don't kill a job mid-run (the brief helper and Jan proxy always run, so they're fine to restart)
+    if [[ "$j" != brief-clear && "$j" != jan-proxy ]] && launchctl print "gui/$UID_/com.local-ai.$j" 2>/dev/null | grep -q 'state = running'; then
       say "  $j is running now, left as it is"; continue
     fi
     load_job "$j" && say "  loaded $j"
@@ -200,6 +211,7 @@ cmd_status() {
   else
     scout_busy && ok "oMLX stopped while the model scout runs" || bad "oMLX not answering on $OMLX_URL"
   fi
+  jan_proxy_up && ok "Jan proxy on 127.0.0.1:$JAN_PROXY_PORT (titles without thinking)" || bad "Jan proxy not answering"
   searxng_up && ok "SearXNG on 127.0.0.1:$SEARXNG_PORT" || bad "SearXNG not answering"
   brief_up && ok "Brief page on http://127.0.0.1:$BRIEF_PORT/" || bad "Brief page helper not answering"
 
@@ -372,10 +384,15 @@ jan_sync() {
   return 0
 }
 
+jan_url_hint() {
+  say "Jan's provider base URL should be http://127.0.0.1:$JAN_PROXY_PORT/v1 (Settings > Model Providers > your oMLX provider)."
+  say "Through that port, chat titles come without the model's thinking; chats still reason as before."
+}
+
 cmd_jan() {
   case "${1:-}" in
     sync) jan_sync ;;
-    "")   need_py; jan_tools; jan_sync ;;
+    "")   need_py; jan_tools; jan_sync; jan_url_hint ;;
     *) say "usage: local-ai jan [sync]"; return 2 ;;
   esac
 }
@@ -458,6 +475,7 @@ cmd_setup() {
   step "Scheduled jobs"; cmd_jobs
   step "Status"; cmd_status
   say ""; say "Done. Open a new terminal so OMLX_API_KEY is set. Connect Jan to oMLX once by hand (README)."
+  jan_url_hint
 }
 
 cmd_logs() {
@@ -472,7 +490,7 @@ local-ai <command>
 
   status                 is everything up? (read-only)
   fix                    bring services back, reload scheduled jobs, then status
-  start [omlx|searxng|brief]   start services that are down (all by default)
+  start [omlx|jan|searxng|brief]   start services that are down (all by default)
   stop omlx|searxng
   setup                  install or update everything (safe to re-run)
 
