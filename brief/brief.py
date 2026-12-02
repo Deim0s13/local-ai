@@ -176,6 +176,24 @@ def read_feed(url: str, since: dt.datetime) -> list[dict]:
     return items
 
 
+def ensure_searxng() -> None:
+    """Start SearXNG (and the Podman machine) if it isn't answering, e.g. after a restart."""
+    import httpx
+
+    try:
+        httpx.get(f"{SEARXNG_URL}/search", params={"q": "test", "format": "json"}, timeout=5).raise_for_status()
+        return
+    except Exception:
+        pass
+    log("SearXNG not answering: starting it")
+    try:
+        r = subprocess.run(["/bin/bash", str(REPO / "scripts" / "searxng.sh"), "start"],
+                           capture_output=True, text=True, timeout=300)
+        log((r.stdout or r.stderr).strip().splitlines()[-1] if (r.stdout or r.stderr).strip() else f"searxng.sh exit {r.returncode}")
+    except Exception as e:
+        log(f"could not start SearXNG: {type(e).__name__}: {e}")
+
+
 def search_news(query: str) -> list[dict]:
     """SearXNG news results from the last day (your local instance)."""
     import httpx
@@ -719,6 +737,8 @@ def run(force: bool = False) -> int:
         return 0
     since = dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=CONFIG.get("hours", 30))
     model_ok = ensure_model()
+    if any(sec.get("search") for sec in CONFIG["sections"]):
+        ensure_searxng()
     if not model_ok:
         log("oMLX not available: writing headlines only")
     sections = []
