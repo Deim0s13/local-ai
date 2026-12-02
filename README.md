@@ -36,11 +36,12 @@ flowchart TB
   scout -. tests and switches .-> omlx
 ```
 
-Behind it, `local-ai auto` runs every 3 minutes on weekdays: it restarts oMLX, SearXNG and the brief page if they're down, and runs brew and the brief once a day as soon as there's a network.
+Behind it, `local-ai auto` runs every 3 minutes on weekdays: it restarts oMLX, the Jan proxy, SearXNG and the brief page if they're down, and runs brew and the brief once a day as soon as there's a network.
 
 | Piece | Where | Started by |
 |---|---|---|
 | oMLX model server | 127.0.0.1:8000 | watchdog (restarts it after sleep) |
+| Jan proxy (titles without thinking) | 127.0.0.1:8001 | launchd, kept alive |
 | SearXNG web search | Podman, 127.0.0.1:8888 | watchdog |
 | Brief page and its buttons | 127.0.0.1:8765 | launchd, kept alive |
 | research, docs, memory tools | started by Jan and OpenCode on demand | |
@@ -76,7 +77,7 @@ Also scheduled: chat import into memory at 18:00, the monthly model scout, and t
 ### Connect Jan (once, by hand)
 
 1. In Jan, open Settings, then Model Providers, and add an OpenAI-compatible provider.
-2. Set the base URL to `http://127.0.0.1:8000/v1`.
+2. Set the base URL to `http://127.0.0.1:8001/v1`. That is the Jan proxy, which passes everything on to oMLX and only switches thinking off when Jan asks for a chat title, so titles name the topic instead of "Here's a thinking process". Chats still reason as before.
 3. For the API key, paste the output of `jq -r .auth.api_key ~/.omlx/settings.json`. Jan stores it in its own app data, not here.
 4. Add the chat model id that `local-ai status` lists, then edit that model (pencil icon) and switch on **Tools**. Without it Jan never calls the research or docs tools.
 5. Create an assistant for yourself in Jan, then run `local-ai jan`. From then on its instructions stay in sync with `~/.local-ai/profile/about-me.md`: every save of that file updates Jan automatically. Quit and reopen Jan to load a change (a notification reminds you). With more than one custom assistant, set `JAN_ASSISTANT` in `~/.local-ai/settings.env`.
