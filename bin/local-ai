@@ -1,0 +1,510 @@
+#!/usr/bin/env bash
+# local-ai: one command for the whole local AI setup on this Mac.
+# Personal data lives in ~/.local-ai/ (never in this repo). Run `local-ai help` for the list.
+# Written for macOS's bash 3.2: no associative arrays, no `set -u`.
+set -o pipefail
+
+# --- paths (works through the symlink in Homebrew's bin) ----------------------
+src="${BASH_SOURCE[0]}"
+while [[ -L "$src" ]]; do
+  dir="$(cd -P "$(dirname "$src")" && pwd)"; src="$(readlink "$src")"; [[ "$src" == /* ]] || src="$dir/$src"
+done
+REPO="$(cd -P "$(dirname "$src")/.." && pwd)"
+BIN="$REPO/bin/local-ai"
+LOCAL_AI_HOME="${LOCAL_AI_HOME:-$HOME/.local-ai}"
+PY="$LOCAL_AI_HOME/venv/bin/python"
+LOGS="$LOCAL_AI_HOME/logs"
+OMLX="$HOME/.omlx/bin/omlx"
+OMLX_SETTINGS="$HOME/.omlx/settings.json"
+OMLX_URL="http://127.0.0.1:8000"
+SEARXNG_PORT=8888
+SEARXNG_NAME=local-ai-searxng
+SEARXNG_IMAGE=docker.io/searxng/searxng:latest
+BRIEF_PORT=8765
+[[ -f "$LOCAL_AI_HOME/settings.env" ]] && source "$LOCAL_AI_HOME/settings.env"
+BRIEF_PORT="${BRIEF_CLEAR_PORT:-$BRIEF_PORT}"
+JAN_DATA="${JAN_DATA:-$HOME/Library/Application Support/Jan/data}"
+JQ="$(command -v jq || echo /opt/homebrew/bin/jq)"
+UID_="$(id -u)"
+STATE="$LOCAL_AI_HOME/state"   # done-today markers for the morning jobs
+DAILY_FROM="${DAILY_FROM:-07:00}"   # earliest time the morning jobs may run (settings.env)
+# launchd jobs, all in launchd/. The watchdog runs `local-ai auto` every 3 minutes on weekdays.
+JOBS="watchdog brief-clear memory-import model-scout profile-sync"
+OLD_JOBS="searxng brew-daily morning-brief"   # folded into the watchdog; removed by fix and setup
+
+mkdir -p "$LOGS"
+say()  { printf '%s\n' "$*"; }
+ok()   { printf '  ok    %s\n' "$1"; }
+bad()  { printf '  FAIL  %s\n' "$1"; FAILED=1; }
+step() { printf '\n==> %s\n' "$1"; }
+weekend() { [[ "$(date +%u)" -ge 6 ]]; }
+notify() { /usr/bin/osascript -e "display notification \"$2\" with title \"$1\"" >/dev/null 2>&1 || true; }
+need_py() { [[ -x "$PY" ]] || { say "Python env missing: run  local-ai setup"; exit 1; }; }
+
+# --- services -----------------------------------------------------------------
+omlx_key() { [[ -n "$OMLX_API_KEY" ]] && echo "$OMLX_API_KEY" || "$JQ" -r '.auth.api_key // empty' "$OMLX_SETTINGS" 2>/dev/null; }
+omlx_models() { local k; k="$(omlx_key)"; curl -fsS --noproxy '*' --max-time 3 ${k:+-H "Authorization: Bearer $k"} "$OMLX_URL/v1/models" 2>/dev/null; }
+searxng_up() { curl -fsS --noproxy '*' --max-time 3 "http://127.0.0.1:$SEARXNG_PORT/search?q=test&format=json" >/dev/null 2>&1; }
+brief_up() { curl -s --noproxy '*' --max-time 2 "http://127.0.0.1:$BRIEF_PORT/ping" >/dev/null 2>&1; }
+scout_busy() { pgrep -f "scout/scout.py (run|gen|gen-omlx)" >/dev/null 2>&1 || [[ "$(launchctl print "gui/$UID_/com.local-ai.model-scout" 2>/dev/null | grep -c 'state = running')" -gt 0 ]]; }
+job_loaded() { launchctl print "gui/$UID_/com.local-ai.$1" >/dev/null 2>&1; }
+
+start_omlx() {
+  omlx_models >/dev/null && return 0
+  # the model scout stops oMLX on purpose while it tests; leave it alone then
+  scout_busy && { say "oMLX: down while the model scout runs, left alone"; return 0; }
+  [[ -x "$OMLX" ]] || { say "oMLX: not installed at $OMLX"; return 1; }
+  say "oMLX: starting"
+  "$OMLX" start >>"$LOGS/omlx-start.log" 2>&1
+  for _ in $(seq 60); do omlx_models >/dev/null && { say "oMLX: up on $OMLX_URL"; return 0; }; sleep 1; done
+  say "oMLX: did not answer on $OMLX_URL within a minute (log: ~/.omlx/logs)"; return 1
+}
+
+searxng_config() {
+  local conf="$LOCAL_AI_HOME/searxng"
+  mkdir -p "$conf"
+  [[ -f "$conf/settings.yml" ]] && return 0
+  # secret is generated here, on the Mac, and never leaves ~/.local-ai
+  cat >"$conf/settings.yml" <<YML
+use_default_settings: true
+server:
+  secret_key: "$(openssl rand -hex 32)"
+  limiter: false
+  image_proxy: false
+  bind_address: "0.0.0.0"
+search:
+  formats: [html, json]
+YML
+  chmod 600 "$conf/settings.yml"
+}
+
+start_searxng() {
+  searxng_up && return 0
+  command -v podman >/dev/null || { say "SearXNG: Podman is not installed (brew install podman)"; return 1; }
+  if ! podman info >/dev/null 2>&1; then
+    say "SearXNG: starting the Podman machine"
+    podman machine start >>"$LOGS/searxng.log" 2>&1
+  fi
+  searxng_config
+  if ! podman container exists "$SEARXNG_NAME" 2>/dev/null; then
+    say "SearXNG: creating the container"
+    podman run -d --name "$SEARXNG_NAME" --restart=always -p "127.0.0.1:$SEARXNG_PORT:8080" \
+      -v "$LOCAL_AI_HOME/searxng:/etc/searxng" "$SEARXNG_IMAGE" >/dev/null
+  elif [[ "$(podman inspect -f '{{.State.Running}}' "$SEARXNG_NAME" 2>/dev/null)" == "true" ]]; then
+    # running but not answering: usually a stale port forward after sleep
+    say "SearXNG: running but not answering, restarting it"
+    podman restart "$SEARXNG_NAME" >/dev/null 2>&1
+  else
+    say "SearXNG: starting"
+    podman start "$SEARXNG_NAME" >/dev/null
+  fi
+  for _ in $(seq 30); do searxng_up && { say "SearXNG: up on http://127.0.0.1:$SEARXNG_PORT"; return 0; }; sleep 1; done
+  say "SearXNG: did not answer (see: podman logs $SEARXNG_NAME)"; return 1
+}
+
+start_brief_page() {
+  brief_up && return 0
+  say "Brief page: restarting its helper"
+  job_loaded brief-clear && launchctl kickstart -k "gui/$UID_/com.local-ai.brief-clear" >/dev/null 2>&1 || load_job brief-clear
+  for _ in $(seq 15); do brief_up && { say "Brief page: up on http://127.0.0.1:$BRIEF_PORT/"; return 0; }; sleep 1; done
+  say "Brief page: helper did not answer (log: $LOGS/brief-clear.log)"; return 1
+}
+
+cmd_start() {
+  local rc=0 what="${1:-all}"
+  case "$what" in
+    all)     start_omlx || rc=1; start_searxng || rc=1; start_brief_page || rc=1 ;;
+    omlx)    start_omlx || rc=1 ;;
+    searxng) start_searxng || rc=1 ;;
+    brief)   start_brief_page || rc=1 ;;
+    *) say "usage: local-ai start [omlx|searxng|brief]"; return 2 ;;
+  esac
+  return $rc
+}
+
+# --- watchdog: services after wake, and the morning jobs once a network is there --
+online() { curl -s --max-time 5 -o /dev/null https://github.com; }
+done_today() { [[ -f "$STATE/$1-$(date +%F)" ]]; }
+mark_done() { mkdir -p "$STATE"; touch "$STATE/$1-$(date +%F)"; find "$STATE" -type f -mtime +7 -delete 2>/dev/null; }
+
+cmd_auto() {
+  # Weekdays only. Quiet unless it has something to do. Log: ~/.local-ai/logs/watchdog.log
+  weekend && exit 0
+  exec >>"$LOGS/watchdog.log" 2>&1
+  ts() { date '+%F %T'; }
+  if ! { omlx_models >/dev/null && searxng_up && brief_up; }; then
+    say "--- $(ts) something was down"; cmd_start all
+  fi
+  # Morning jobs: once a day, from DAILY_FROM, as soon as there is a working network
+  # (home before you leave, or the office when you arrive). A run cut off by a network
+  # change isn't marked done, so it simply runs again on the next network.
+  [[ "$(date +%H:%M)" < "$DAILY_FROM" ]] && return 0
+  done_today brew && done_today brief && return 0
+  online || return 0
+  if ! done_today brew; then
+    say "--- $(ts) online: brew update and upgrade"
+    cmd_brew --force
+    done_today brew && say "brew done" || say "brew did not finish (network?), will retry"
+  fi
+  if ! done_today brief; then
+    [[ -f "$LOCAL_AI_HOME/briefs/notes/$(date +%F).md" ]] && { mark_done brief; return 0; }
+    omlx_models >/dev/null || { say "$(ts) brief waits: oMLX not up"; return 0; }
+    online || return 0
+    say "--- $(ts) online: morning brief"
+    "$PY" "$REPO/brief/brief.py" run >>"$LOGS/brief.log" 2>&1
+    if [[ -f "$LOCAL_AI_HOME/briefs/notes/$(date +%F).md" ]]; then mark_done brief; say "brief done"
+    else say "brief did not finish (network?), will retry"; fi
+  fi
+}
+
+cmd_stop() {
+  case "${1:-}" in
+    omlx)    "$OMLX" stop ;;
+    searxng) podman stop "$SEARXNG_NAME" ;;
+    *) say "usage: local-ai stop omlx|searxng"; return 2 ;;
+  esac
+}
+
+# --- launchd jobs -------------------------------------------------------------
+load_job() {
+  local plist="$HOME/Library/LaunchAgents/com.local-ai.$1.plist"
+  mkdir -p "$HOME/Library/LaunchAgents"
+  sed -e "s|__BIN__|$BIN|g" -e "s|__REPO__|$REPO|g" -e "s|__PY__|$PY|g" -e "s|__HOME__|$LOCAL_AI_HOME|g" \
+      -e "s|__PROFILE__|$LOCAL_AI_HOME/profile/about-me.md|g" "$REPO/launchd/com.local-ai.$1.plist" >"$plist"
+  launchctl bootout "gui/$UID_" "$plist" 2>/dev/null || true
+  launchctl bootstrap "gui/$UID_" "$plist"
+}
+
+cmd_jobs() {
+  local j
+  for j in $OLD_JOBS; do
+    local old="$HOME/Library/LaunchAgents/com.local-ai.$j.plist"
+    [[ -f "$old" ]] && { launchctl bootout "gui/$UID_" "$old" 2>/dev/null; rm -f "$old"; say "  removed old job $j"; }
+  done
+  for j in $JOBS; do
+    # don't kill a job mid-run (the brief helper is always running, so it's fine to restart)
+    if [[ "$j" != brief-clear ]] && launchctl print "gui/$UID_/com.local-ai.$j" 2>/dev/null | grep -q 'state = running'; then
+      say "  $j is running now, left as it is"; continue
+    fi
+    load_job "$j" && say "  loaded $j"
+  done
+}
+
+# --- status -------------------------------------------------------------------
+cmd_status() {
+  FAILED=0
+  local models chunks mem last
+  say "Services"
+  if models="$(omlx_models)"; then
+    ok "oMLX on $OMLX_URL: $("$JQ" -r '[.data[].id] | join(", ")' <<<"$models")"
+  else
+    scout_busy && ok "oMLX stopped while the model scout runs" || bad "oMLX not answering on $OMLX_URL"
+  fi
+  searxng_up && ok "SearXNG on 127.0.0.1:$SEARXNG_PORT" || bad "SearXNG not answering"
+  brief_up && ok "Brief page on http://127.0.0.1:$BRIEF_PORT/" || bad "Brief page helper not answering"
+
+  say "Scheduled jobs (weekdays only)"
+  for j in $JOBS; do job_loaded "$j" && ok "$j" || bad "$j not loaded"; done
+
+  say "Apps and data"
+  command -v opencode >/dev/null && ok "OpenCode $(opencode --version 2>/dev/null)" || bad "OpenCode not installed"
+  [[ -f "$HOME/.config/opencode/opencode.json" ]] && ok "OpenCode config" || bad "OpenCode config missing"
+  [[ -d /Applications/Jan.app ]] && ok "Jan" || bad "Jan not installed"
+  "$JQ" -e '.mcpServers["local-research"].active and .mcpServers["local-docs"].active and .mcpServers["local-memory"].active' \
+    "$JAN_DATA/mcp_config.json" >/dev/null 2>&1 && ok "Jan has the research, docs and memory tools" || bad "Jan tools not registered"
+  [[ -f "$LOCAL_AI_HOME/profile/about-me.md" ]] && ok "Profile" || bad "Profile missing"
+  if [[ -x "$PY" ]]; then
+    chunks="$("$PY" "$REPO/servers/docs_server.py" status 2>/dev/null | "$JQ" -r .chunks 2>/dev/null)"
+    [[ "${chunks:-0}" -gt 0 ]] 2>/dev/null && ok "Docs index: $chunks passages" || bad "Docs index empty (local-ai rag add <folder>)"
+    mem="$("$PY" "$REPO/servers/memory_server.py" status 2>/dev/null)"
+    [[ -n "$mem" ]] && ok "Memory: $("$JQ" -r '.facts' <<<"$mem") facts, $("$JQ" -r '[.chats[]] | add // 0' <<<"$mem") chats" || bad "Memory store not readable"
+  else
+    bad "Python env missing"
+  fi
+  last="$(ls -1 "$LOCAL_AI_HOME"/briefs/notes/20*.md 2>/dev/null | tail -1)"
+  say "Today (from $DAILY_FROM, once online)"
+  done_today brew && ok "brew update done" || say "  ...   brew update not run yet"
+  done_today brief && ok "morning brief done" || say "  ...   morning brief not run yet"
+  ok "Last brief: $(basename "${last:-none}" .md); last scorecard: $(ls -1d "$LOCAL_AI_HOME"/evals/20*/ 2>/dev/null | tail -1 | xargs basename 2>/dev/null || echo none)"
+  [[ $FAILED -eq 0 ]] && say "All good." || say "Something is off: run  local-ai fix"
+  return $FAILED
+}
+
+cmd_fix() {
+  step "Services"; cmd_start all
+  step "Scheduled jobs"; cmd_jobs
+  step "Status"; cmd_status
+}
+
+# --- brew (weekday 08:45) -----------------------------------------------------
+cmd_brew() {
+  # Homebrew update + upgrade --greedy, unattended. Apps whose installers need your password
+  # fail fast and are listed in ~/.local-ai/logs/brew-summary.md (and the brief).
+  weekend && [[ "$1" != "--force" ]] && exit 0
+  export NONINTERACTIVE=1 HOMEBREW_NO_ENV_HINTS=1 HOMEBREW_NO_AUTO_UPDATE=1 SUDO_ASKPASS=/usr/bin/false
+  local log="$LOGS/brew.log" summary="$LOGS/brew-summary.md" run brew now urc rc before after upgraded pending errors pw_hint n
+  run="$(mktemp "${TMPDIR:-/tmp}/brew-daily.XXXXXX")"; trap 'rm -f "$run"' EXIT
+  brew="$(command -v brew || echo /opt/homebrew/bin/brew)"; now="$(date '+%Y-%m-%d %H:%M')"
+  online || { say "No network: brew skipped"; return 0; }
+  "$brew" update >>"$run" 2>&1 </dev/null; urc=$?
+  before="$("$brew" outdated --greedy --quiet 2>/dev/null </dev/null | sort)"
+  yes | "$brew" upgrade --greedy >>"$run" 2>&1; rc=${PIPESTATUS[1]}
+  after="$("$brew" outdated --greedy --quiet 2>/dev/null </dev/null | sort)"
+  upgraded="$(comm -23 <(echo "$before") <(echo "$after") | sed '/^$/d')"
+  pending="$(sed '/^$/d' <<<"$after")"
+  errors="$(grep -E '^(Error|fatal):' "$run" | sort -u | head -8)"
+  pw_hint="$(grep -iE 'password|a terminal is required|sudo' "$run" | head -5)"
+  {
+    echo "# Brew daily: $now"; echo
+    echo "## Upgraded ($(grep -c . <<<"$upgraded"))"
+    [[ -n "$upgraded" ]] && sed 's/^/- /' <<<"$upgraded" || echo "- nothing to upgrade"
+    echo
+    if [[ -n "$pending" ]]; then
+      echo "## Needs you ($(grep -c . <<<"$pending"))"
+      echo "These could not be upgraded unattended, usually because the installer needs your password."; echo
+      sed 's/^/- /' <<<"$pending"; echo
+      echo "Finish them in Terminal:"; echo; echo '```'; echo "brew upgrade --greedy $(tr '\n' ' ' <<<"$pending")"; echo '```'
+      [[ -n "$pw_hint" ]] && { echo; echo "Log hints:"; echo; sed 's/^/    /' <<<"$pw_hint"; }
+    else
+      echo "## Needs you"; echo "- nothing"
+    fi
+    echo
+    [[ -n "$errors" ]] && { echo "## Errors"; sed 's/^/- /' <<<"$errors"; echo; }
+    echo "brew update exit code: $urc."
+    echo "brew upgrade exit code: $rc. Full log: $log"
+  } >"$summary"
+  { echo "=== $now brew daily (update exit $urc, upgrade exit $rc) ==="; cat "$run"; echo; } >>"$log"
+  # done for today unless the network dropped out under it
+  [[ $urc -eq 0 ]] && ! grep -qiE 'Could not resolve|Failed to connect|Connection reset|timed out|curl: \((6|7|28|35|56)\)' "$run" && mark_done brew
+  if [[ -n "$pending" ]]; then
+    n="$(grep -c . <<<"$pending")"
+    notify "Brew daily" "$n app(s) need your password to upgrade. See ~/.local-ai/logs/brew-summary.md"
+  fi
+  return 0
+}
+
+# --- brief, scout, models, rag, memory ------------------------------------------
+cmd_brief() {
+  local f
+  [[ $# -eq 0 ]] && set -- run
+  case "$1" in
+    open) f="$LOCAL_AI_HOME/briefs/latest.html"; brief_up && open "http://127.0.0.1:$BRIEF_PORT/" || { [[ -f "$f" ]] && open "$f" || say "No brief yet"; } ;;
+    last) f="$(ls -1 "$LOCAL_AI_HOME"/briefs/notes/20*.md 2>/dev/null | tail -1)"; [[ -n "$f" ]] && cat "$f" || say "No brief yet" ;;
+    mail) need_py; exec "$PY" "$REPO/brief/mail_local.py" ;;
+    calendar) need_py; exec "$PY" "$REPO/brief/calendar_local.py" ;;
+    run)
+      need_py
+      "$PY" "$REPO/brief/brief.py" "$@" 2>&1 | tee -a "$LOGS/brief.log"
+      cmd_brief open ;;
+    *) say "usage: local-ai brief [run [--force]|open|last|mail|calendar]"; return 2 ;;
+  esac
+}
+
+cmd_scout() {
+  local f
+  if [[ "$1" == last ]]; then
+    f="$(ls -1d "$LOCAL_AI_HOME"/evals/20*/scorecard.md 2>/dev/null | tail -1)"
+    [[ -n "$f" ]] && cat "$f" || say "No scorecard yet"; return 0
+  fi
+  need_py
+  [[ $# -eq 0 ]] && { say "usage: local-ai scout discover|run [--force]|last"; return 2; }
+  "$PY" "$REPO/scout/scout.py" "$@" 2>&1 | tee -a "$LOGS/scout.log"
+}
+
+cmd_memory() {
+  need_py
+  if [[ "$1" == auto ]]; then   # weekday 18:00 job
+    weekend && { say "$(date '+%F %T') weekend, skipped"; return 0; }
+    say "$(date '+%F %T') importing chats"
+    "$PY" "$REPO/servers/memory_server.py" import
+    "$PY" "$REPO/servers/memory_server.py" notes >/dev/null
+    cmd_jan sync || true        # today's remembered facts into Jan's instructions
+    return 0
+  fi
+  exec "$PY" "$REPO/servers/memory_server.py" "$@"
+}
+
+# --- Jan ----------------------------------------------------------------------
+jan_tools() {
+  local cfg="$JAN_DATA/mcp_config.json" tmp
+  mkdir -p "$JAN_DATA"
+  [[ -s "$cfg" ]] || echo '{"mcpServers":{}}' >"$cfg"
+  cp "$cfg" "$cfg.bak"
+  tmp="$(mktemp "${TMPDIR:-/tmp}/jan-mcp.XXXXXX")"
+  "$JQ" --arg py "$PY" --arg repo "$REPO" '
+    .mcpServers = (.mcpServers // {})
+    | .mcpServers["local-research"] = {command: $py, args: [($repo + "/servers/research_server.py")], env: {}, active: true}
+    | .mcpServers["local-docs"]     = {command: $py, args: [($repo + "/servers/docs_server.py")], env: {}, active: true}
+    | .mcpServers["local-memory"]   = {command: $py, args: [($repo + "/servers/memory_server.py")], env: {}, active: true}
+  ' "$cfg" >"$tmp" && mv "$tmp" "$cfg"
+  say "Jan tools registered (local-research, local-docs, local-memory). Quit and reopen Jan."
+}
+
+jan_sync() {
+  # about-me.md (plus remembered facts and tool guidance) becomes the Jan assistant's instructions.
+  # Which assistant: JAN_ASSISTANT in ~/.local-ai/settings.env, or the only custom one.
+  local profile="$LOCAL_AI_HOME/profile/about-me.md" notes="$LOCAL_AI_HOME/memory/notes.md"
+  local log="$LOGS/profile-sync.log" target="" f name content tmp count=0 found=""
+  jlog() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*" | tee -a "$log"; }
+  [[ -f "$profile" ]] || { jlog "No profile at $profile"; return 1; }
+  [[ -d "$JAN_DATA/assistants" ]] || { jlog "No Jan assistants folder at $JAN_DATA/assistants (set JAN_DATA)"; return 1; }
+  while IFS= read -r -d '' f; do
+    if [[ -n "$JAN_ASSISTANT" ]]; then
+      [[ "$("$JQ" -r '.name // ""' "$f")" == "$JAN_ASSISTANT" ]] && { target="$f"; break; }
+    elif [[ "$("$JQ" -r '.id // ""' "$f")" != jan ]]; then
+      count=$((count + 1)); found="$f"
+    fi
+  done < <(find "$JAN_DATA/assistants" -name assistant.json -print0)
+  if [[ -z "$JAN_ASSISTANT" ]]; then
+    [[ $count -eq 1 ]] || { jlog "Set JAN_ASSISTANT in $LOCAL_AI_HOME/settings.env (found $count custom assistants)"; return 1; }
+    target="$found"; name="$("$JQ" -r '.name' "$target")"
+    printf '# Name of the Jan assistant that gets your profile as its instructions\nJAN_ASSISTANT="%s"\n' "$name" >"$LOCAL_AI_HOME/settings.env"
+    jlog "Using Jan assistant '$name' (saved to settings.env)"
+  fi
+  [[ -n "$target" ]] || { jlog "No Jan assistant named '$JAN_ASSISTANT'"; return 1; }
+  content="$(cat "$profile"; cat "$REPO/templates/tool-guidance.md" 2>/dev/null; [[ -f "$notes" ]] && cat "$notes")"
+  [[ "$("$JQ" -r '.instructions // ""' "$target")" == "$content" ]] && { jlog "Jan assistant already up to date"; return 0; }
+  cp "$target" "$target.bak"
+  tmp="$(mktemp "${TMPDIR:-/tmp}/jan-assistant.XXXXXX")"
+  "$JQ" --arg p "$content" '.instructions = $p' "$target" >"$tmp" && mv "$tmp" "$target"
+  jlog "Updated Jan assistant instructions from $profile"
+  pgrep -x Jan >/dev/null 2>&1 && notify "local-ai" "Profile and memory synced. Quit and reopen Jan to load them."
+  return 0
+}
+
+cmd_jan() {
+  case "${1:-}" in
+    sync) jan_sync ;;
+    "")   need_py; jan_tools; jan_sync ;;
+    *) say "usage: local-ai jan [sync]"; return 2 ;;
+  esac
+}
+
+# --- setup (first install, safe to re-run) ------------------------------------
+build_calendar() {
+  local out="$LOCAL_AI_HOME/bin"
+  mkdir -p "$out"
+  command -v swiftc >/dev/null || { say "swiftc missing: run  xcode-select --install"; return 1; }
+  swiftc -O "$REPO/helpers/calendar/main.swift" -o "$out/local-ai-calendar" \
+    -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$REPO/helpers/calendar/Info.plist" &&
+  codesign --force --sign - --identifier com.local-ai.calendar "$out/local-ai-calendar" && say "Built $out/local-ai-calendar"
+}
+
+cmd_setup() {
+  set -e
+  local mark="# local-ai: oMLX key" models code chat picks cfg prefix
+  step "Prerequisites"
+  command -v brew >/dev/null || { say "Homebrew is required"; exit 1; }
+  command -v jq >/dev/null || brew install jq; JQ="$(command -v jq)"
+  [[ -x "$OMLX" && -f "$OMLX_SETTINGS" ]] || { say "oMLX not found at ~/.omlx. Install it first, then re-run."; exit 1; }
+
+  step "The local-ai command"
+  prefix="$(brew --prefix)/bin"
+  ln -sf "$BIN" "$prefix/local-ai" && say "Linked $prefix/local-ai"
+
+  step "Personal folders in $LOCAL_AI_HOME (outside the repo)"
+  mkdir -p "$LOCAL_AI_HOME"/{profile,memory,logs}; chmod 700 "$LOCAL_AI_HOME"
+  [[ -f "$LOCAL_AI_HOME/profile/about-me.md" ]] || { cp "$REPO/templates/about-me.md" "$LOCAL_AI_HOME/profile/about-me.md"; say "Created your profile: fill in $LOCAL_AI_HOME/profile/about-me.md"; }
+  [[ -f "$LOCAL_AI_HOME/settings.env" ]] || printf '# Name of the Jan assistant that gets your profile as its instructions\nJAN_ASSISTANT=""\n' >"$LOCAL_AI_HOME/settings.env"
+
+  step "oMLX key for new shells (read from oMLX settings, never copied)"
+  grep -qF "$mark" "$HOME/.zshrc" 2>/dev/null || {
+    printf '\n%s\nexport OMLX_API_KEY="$(jq -r '"'"'.auth.api_key // empty'"'"' "$HOME/.omlx/settings.json" 2>/dev/null)"\n' "$mark" >>"$HOME/.zshrc"
+    say "Added to ~/.zshrc"; }
+  export OMLX_API_KEY="$("$JQ" -r '.auth.api_key // empty' "$OMLX_SETTINGS")"
+  start_omlx
+  models="$(omlx_models)" || { say "oMLX did not come up"; exit 1; }
+
+  step "Models"
+  pick() { "$JQ" -r --arg re "$1" '[.data[].id | select(test($re; "i"))][0] // empty' <<<"$models"; }
+  picks="$LOCAL_AI_HOME/models.json"   # your picks from `local-ai models switch` come first
+  if [[ -f "$picks" ]]; then
+    CODE_MODEL="${CODE_MODEL:-$("$JQ" -r '.code // empty | gsub("/"; "--")' "$picks")}"
+    CHAT_MODEL="${CHAT_MODEL:-$("$JQ" -r '.chat // empty | gsub("/"; "--")' "$picks")}"
+  fi
+  code="${CODE_MODEL:-$(pick coder)}"
+  chat="${CHAT_MODEL:-$(pick 'qwen3[.]6-35b-a3b')}"; chat="${chat:-$(pick 35b-a3b)}"
+  [[ -n "$code" && -n "$chat" ]] || { say "Could not pick models; set CODE_MODEL and CHAT_MODEL"; exit 1; }
+  say "Coding: $code"; say "Chat:   $chat"
+
+  step "Python env ($LOCAL_AI_HOME/venv)"
+  command -v uv >/dev/null || brew install uv
+  [[ -x "$PY" ]] || uv venv --python 3.12 "$LOCAL_AI_HOME/venv"
+  uv pip install --python "$PY" -q --upgrade -r "$REPO/requirements.txt"   # keeps mlx-lm current
+  "$PY" "$REPO/servers/memory_server.py" notes >/dev/null
+
+  step "SearXNG web search (Podman, 127.0.0.1:$SEARXNG_PORT)"
+  command -v podman >/dev/null || brew install podman
+  start_searxng || say "WARN web search will fail until SearXNG runs (local-ai start searxng)"
+
+  step "OpenCode"
+  command -v opencode >/dev/null || brew install opencode
+  mkdir -p "$HOME/.config/opencode"; cfg="$HOME/.config/opencode/opencode.json"
+  [[ -f "$cfg" ]] && cp "$cfg" "$cfg.bak.$(date +%Y%m%d%H%M%S)"
+  sed -e "s|__CODE_MODEL__|$code|g" -e "s|__CHAT_MODEL__|$chat|g" -e "s|__CODE_LABEL__|${code##*--}|g" \
+      -e "s|__CHAT_LABEL__|${chat##*--}|g" -e "s|__LOCAL_AI_HOME__|$LOCAL_AI_HOME|g" -e "s|__PY__|$PY|g" \
+      -e "s|__REPO__|$REPO|g" "$REPO/config/opencode.template.json" >"$cfg"
+  "$JQ" empty "$cfg" && say "Wrote $cfg"
+
+  step "Jan"
+  [[ -d /Applications/Jan.app ]] || brew install --cask jan
+  jan_tools; jan_sync || say "WARN Jan profile sync did not run (see above)"
+
+  step "Morning brief helpers"
+  build_calendar || say "WARN calendar reader not built; the brief will skip your calendar"
+  command -v terminal-notifier >/dev/null || brew install terminal-notifier
+
+  set +e
+  step "Scheduled jobs"; cmd_jobs
+  step "Status"; cmd_status
+  say ""; say "Done. Open a new terminal so OMLX_API_KEY is set. Connect Jan to oMLX once by hand (README)."
+}
+
+cmd_logs() {
+  local f="$LOGS/${1:-watchdog}.log"
+  [[ -f "$f" ]] || { say "No log $f. Logs: $(ls "$LOGS" | sed 's/\.log$//' | tr '\n' ' ')"; return 1; }
+  tail -n "${2:-40}" "$f"
+}
+
+usage() {
+  cat <<'TXT'
+local-ai <command>
+
+  status                 is everything up? (read-only)
+  fix                    bring services back, reload scheduled jobs, then status
+  start [omlx|searxng|brief]   start services that are down (all by default)
+  stop omlx|searxng
+  setup                  install or update everything (safe to re-run)
+
+  brief [run|open|last|mail|calendar]   morning brief (run --force rebuilds today's)
+  models show|switch code|chat <repo>|undo code|chat
+  scout discover|run|last              monthly model check
+  rag add <folder>|sync|remove|status|search <words>|find <name>
+  memory add <fact>|list|forget <id>|search <words>|import|status
+  jan [sync]             register Jan's tools and sync your profile into it
+  brew [--force]         Homebrew update + upgrade now (weekdays unless --force)
+  auto                   what the watchdog runs every 3 min on weekdays: services + morning jobs
+  logs [name] [lines]    tail a log in ~/.local-ai/logs (default: watchdog)
+TXT
+}
+
+cmd="${1:-help}"; shift 2>/dev/null
+case "$cmd" in
+  status)  cmd_status ;;
+  fix|doctor) cmd_fix ;;
+  start)   cmd_start "$@" ;;
+  stop)    cmd_stop "$@" ;;
+  jobs)    cmd_jobs ;;
+  auto)    cmd_auto ;;
+  setup)   cmd_setup ;;
+  brief)   cmd_brief "$@" ;;
+  models)  need_py; exec "$PY" "$REPO/scout/models.py" "$@" ;;
+  scout)   cmd_scout "$@" ;;
+  rag)     need_py; exec "$PY" "$REPO/servers/docs_server.py" "$@" ;;
+  memory)  cmd_memory "$@" ;;
+  jan)     cmd_jan "$@" ;;
+  brew)    cmd_brew "$@" ;;
+  logs)    cmd_logs "$@" ;;
+  help|-h|--help) usage ;;
+  *) usage; exit 2 ;;
+esac

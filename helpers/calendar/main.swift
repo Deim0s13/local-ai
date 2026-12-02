@@ -1,5 +1,5 @@
 // local-ai-calendar: print calendar events between two Unix times as JSON. Read-only.
-// Built by scripts/build-calendar-helper.sh with an embedded Info.plist, so macOS
+// Built by `local-ai setup` with an embedded Info.plist, so macOS
 // shows a proper "allow Calendar access" prompt (plain python can't get one).
 //   local-ai-calendar <start-epoch> <end-epoch>
 //   local-ai-calendar --status

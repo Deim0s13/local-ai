@@ -9,7 +9,8 @@
   <key>ProgramArguments</key>
   <array>
     <string>/bin/bash</string>
-    <string>__REPO__/scripts/memory.sh</string>
+    <string>__BIN__</string>
+    <string>memory</string>
     <string>auto</string>
   </array>
   <key>EnvironmentVariables</key>

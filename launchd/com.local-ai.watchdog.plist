@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.local-ai.watchdog</string>
+  <!-- Every 3 minutes, and at login: `local-ai auto`. Weekdays only (it exits at once on Sat/Sun).
+       Brings oMLX, SearXNG and the brief page back after sleep or a restart, then runs the
+       brew update and the morning brief once a day, from 07:00, as soon as there is a network. -->
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>__BIN__</string>
+    <string>auto</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/opt/homebrew/sbin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>__HOME__/logs/watchdog.log</string>
+  <key>StandardErrorPath</key>
+  <string>__HOME__/logs/watchdog.log</string>
+  <key>StartInterval</key>
+  <integer>180</integer>
+  <key>RunAtLoad</key>
+  <true/>
+</dict>
+</plist>

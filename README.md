@@ -3,36 +3,38 @@ Local Claude-style AI setup on Apple silicon, open-source stack
 
 Jan is the desktop chat (Claude Desktop), OpenCode is the coding agent (Claude Code), and oMLX serves the open-weight models on one local endpoint.
 
-## Quick start (Phase 1)
+## One command: `local-ai`
 
-Prerequisites: Homebrew, and oMLX installed at `~/.omlx` with its models downloaded.
+Everything runs through `bin/local-ai`. Prerequisites: Homebrew, and oMLX installed at `~/.omlx` with its models downloaded.
 
 ```sh
-cd ~/Projects/local-ai
-./setup.sh          # safe to re-run
-# open a new terminal, then:
-./scripts/check.sh
+~/Projects/local-ai/bin/local-ai setup   # first time; safe to re-run. Links `local-ai` into your PATH
+local-ai status                          # is everything up?
+local-ai fix                             # bring it all back and reload the jobs
 ```
 
-`setup.sh` does the following:
+`local-ai help` lists the rest: `brief`, `models`, `scout`, `rag`, `memory`, `jan`, `brew`, `logs`, `start`, `stop`.
 
-- creates `~/.local-ai/` for your profile, memory and logs, outside the repo
-- starts oMLX and picks the coding and chat models from what it serves
-- installs OpenCode and writes `~/.config/opencode/opencode.json` from `config/opencode.template.json`
-- installs Jan
-- loads a launchd job that runs `brew update` and `brew upgrade --greedy` on weekdays at 08:45 (if the Mac is asleep then, it runs once on wake; Saturday and Sunday are skipped, `scripts/brew-daily.sh --force` runs it anyway)
-
-To choose models yourself, run `CODE_MODEL=<id> CHAT_MODEL=<id> ./setup.sh`, using ids from `./scripts/check.sh`.
+`setup` creates `~/.local-ai/` (profile, memory, logs, all outside the repo), starts oMLX and picks the coding and chat models, installs OpenCode, Jan and Podman, writes `~/.config/opencode/opencode.json`, and loads the background jobs. To choose models yourself: `CODE_MODEL=<id> CHAT_MODEL=<id> local-ai setup`, using ids from `local-ai status`.
 
 The oMLX API key is never copied. New shells read it from `~/.omlx/settings.json` into `OMLX_API_KEY`.
+
+### What runs by itself (weekdays only)
+
+A watchdog (`local-ai auto`, every 3 minutes and at login, nothing on Saturday or Sunday) does two things:
+
+- **Keeps services up.** If oMLX, SearXNG (and the Podman machine) or the brief page aren't answering, for example after sleep, it starts them. It leaves oMLX alone while the model scout is testing.
+- **Runs the morning jobs once a day, when there's a network.** From 07:00, as soon as the internet is reachable, it runs the Homebrew update and then builds the morning brief. That's at home if you're up early, or when you get to the office. If you change networks halfway, the job isn't marked done and runs again on the next network. Change the start time with `DAILY_FROM="07:30"` in `~/.local-ai/settings.env`. `local-ai status` shows whether today's jobs have run; `local-ai logs` shows what the watchdog did.
+
+Also scheduled: chat import into memory at 18:00, the monthly model scout, and the profile sync into Jan whenever you save `about-me.md`.
 
 ### Connect Jan (once, by hand)
 
 1. In Jan, open Settings, then Model Providers, and add an OpenAI-compatible provider.
 2. Set the base URL to `http://127.0.0.1:8000/v1`.
 3. For the API key, paste the output of `jq -r .auth.api_key ~/.omlx/settings.json`. Jan stores it in its own app data, not here.
-4. Add the chat model id that `./scripts/check.sh` lists, then edit that model (pencil icon) and switch on **Tools**. Without it Jan never calls the research or docs tools.
-5. Create an assistant for yourself in Jan, then re-run `./setup.sh`. From then on its instructions stay in sync with `~/.local-ai/profile/about-me.md`: every save of that file updates Jan automatically. Quit and reopen Jan to load a change (a notification reminds you). With more than one custom assistant, set `JAN_ASSISTANT` in `~/.local-ai/settings.env`.
+4. Add the chat model id that `local-ai status` lists, then edit that model (pencil icon) and switch on **Tools**. Without it Jan never calls the research or docs tools.
+5. Create an assistant for yourself in Jan, then run `local-ai jan`. From then on its instructions stay in sync with `~/.local-ai/profile/about-me.md`: every save of that file updates Jan automatically. Quit and reopen Jan to load a change (a notification reminds you). With more than one custom assistant, set `JAN_ASSISTANT` in `~/.local-ai/settings.env`.
 6. Until Phase 2, leave Jan's built-in MCP or search tools off, so answers come only from the model.
 
 ### Use it
@@ -40,11 +42,11 @@ The oMLX API key is never copied. New shells read it from `~/.omlx/settings.json
 - Chat: open Jan and pick the chat model.
 - Code: run `opencode` in any project folder. Edits and shell commands ask first, and `git push`, `rm` and `sudo` are blocked.
 - Profile: edit `~/.local-ai/profile/about-me.md`. OpenCode reads it on every session; Jan is synced on every save (log: `~/.local-ai/logs/profile-sync.log`).
-- Brew log: `~/.local-ai/logs/brew.log`.
+- Brew log: `~/.local-ai/logs/brew.log` (`local-ai logs brew`).
 
 ## Research and your documents (Phase 2)
 
-Both Jan and OpenCode get two local MCP tool servers, which `./setup.sh` installs and registers:
+Both Jan and OpenCode get two local MCP tool servers, which `local-ai setup` installs and registers:
 
 | Server | Tools | What it does |
 |---|---|---|
@@ -54,14 +56,14 @@ Both Jan and OpenCode get two local MCP tool servers, which `./setup.sh` install
 Index a folder, and re-run the same command to refresh it:
 
 ```sh
-scripts/rag.sh add ~/Documents/some-folder
-scripts/rag.sh status
-scripts/rag.sh search what did we decide about failover
+local-ai rag add ~/Documents/some-folder
+local-ai rag status
+local-ai rag search what did we decide about failover
 ```
 
 Supported files: Markdown, text, PDF, Word, PowerPoint, Excel and HTML. The index lives in `~/.local-ai/rag/`, outside the repo. SearXNG's config and secret live in `~/.local-ai/searxng/`.
 
-Then ask Jan or OpenCode things like "search the web for the latest OpenShift AI release and summarise it" or "what do my docs say about ticket enrichment?". Quit and reopen Jan after setup so it loads the new tools.
+Then ask Jan or OpenCode things like "search the web for the latest OpenShift AI release and summarise it" or "what do my docs say about ticket enrichment?". Quit and reopen Jan after `local-ai setup` so it loads the new tools.
 
 ## Monthly model scout (Phase 3)
 
@@ -88,9 +90,9 @@ sudo pmset repeat wakeorpoweron MTWRF 02:00:00
 ```
 
 ```sh
-scripts/scout.sh discover   # what's new, no downloads
-scripts/scout.sh run        # run now (30-60 min)
-scripts/scout.sh last       # latest scorecard
+local-ai scout discover   # what's new, no downloads
+local-ai scout run        # run now (30-60 min)
+local-ai scout last       # latest scorecard
 ```
 
 Where candidates come from, best first: models you name in `also_test` in `config/scout.json`; [llmfit](https://github.com/AlexsJones/llmfit)'s picks for this Mac per workload (coding, chat, reasoning), if it's installed (`brew install llmfit`, MIT); and the most popular new uploads from the last 45 days. Only one size of each model is tested, and uncensored fine-tunes and merges are left out.
@@ -99,21 +101,21 @@ Before downloading, it reads each model's config: models that need custom Python
 
 ## Morning brief (Phase 4)
 
-At 09:00 every weekday your Mac builds a short news brief: New Zealand, world, tech and AI, business and sport. Headlines come from RSS feeds (the list from newsbrief) plus your SearXNG for the last day. Stories several outlets carry come first. Your chat model summarises them in the style of your profile. If the brew job left anything that needs your password, it's at the top. The morning after a model scout run, it also shows a **Model check** section: the verdict, a score table, skipped models and the exact switch command if something won.
+Every weekday morning (see *What runs by itself*) your Mac builds a short news brief: New Zealand, world, tech and AI, business and sport. Headlines come from RSS feeds (the list from newsbrief) plus your SearXNG for the last day. Stories several outlets carry come first. Your chat model summarises them in the style of your profile. If the brew job left anything that needs your password, it's at the top. The morning after a model scout run, it also shows a **Model check** section: the verdict, a score table, skipped models and the exact switch command if something won.
 
-When it's ready, a notification appears; click it to open the page. The page always lives at `~/.local-ai/briefs/latest.html`, with the past week in a sidebar, so you can pin it as a browser tab. It refreshes itself when you come back to it. `scripts/brief.sh open` opens it too. Nothing leaves your Mac apart from fetching the news, and no accounts are needed. If the Mac was asleep at 09:00, it runs when it wakes. Saturday and Sunday are skipped; `scripts/brief.sh run` still works by hand.
+When it's ready, a notification appears; click it to open the page. The page always lives at `~/.local-ai/briefs/latest.html`, with the past week in a sidebar, so you can pin it as a browser tab. It refreshes itself when you come back to it. `local-ai brief open` opens it too. Nothing leaves your Mac apart from fetching the news, and no accounts are needed. Saturday and Sunday are skipped; `local-ai brief run` still works by hand.
 
 ```sh
-scripts/brief.sh run      # build today's brief now (2-5 min)
-scripts/brief.sh open     # open the latest one
-scripts/brief.sh last     # print it in Terminal
+local-ai brief run      # build today's brief now (2-5 min)
+local-ai brief open     # open the latest one
+local-ai brief last     # print it in Terminal
 ```
 
-Briefs are saved as `~/.local-ai/briefs/notes/<date>.md` (kept) and are added to your document search, so you can ask Jan things like "what was in the news about Red Hat last week?". Day pages older than 30 days are deleted; the Markdown copies stay. Edit feeds and sections in `config/brief.json`. The brief also opens with **Your day** (today's meetings from the Calendar app, total meeting time, your longest free block, how tomorrow starts) and **Email** (inbox mail from the Mail app since yesterday, or since Friday on Mondays: mail sent to you directly is listed first with what each sender needs; newsletter groups such as TLDR and Finextra each get an overview and highlights; everything else gets a short summary. Groups live in `email_groups` in `config/brief.json`). Both are read-only and local: add your work Google account under System Settings > Internet Accounts with Calendar and Mail switched on. No tokens or API keys; macOS asks once to let `local-ai-calendar` (a tiny Swift helper built by setup) read your calendars, and once to let it read Mail. Test them with `scripts/brief.sh calendar` and `scripts/brief.sh mail`. To limit which ones are used, add `BRIEF_CALENDARS="Name 1,Name 2"` or `BRIEF_MAIL_ACCOUNTS="you@work.com"` (account name or email address) to `~/.local-ai/settings.env`.
+Briefs are saved as `~/.local-ai/briefs/notes/<date>.md` (kept) and are added to your document search, so you can ask Jan things like "what was in the news about Red Hat last week?". Day pages older than 30 days are deleted; the Markdown copies stay. Edit feeds and sections in `config/brief.json`. The brief also opens with **Your day** (today's meetings from the Calendar app, total meeting time, your longest free block, how tomorrow starts) and **Email** (inbox mail from the Mail app since yesterday, or since Friday on Mondays: mail sent to you directly is listed first with what each sender needs; newsletter groups such as TLDR and Finextra each get an overview and highlights; everything else gets a short summary. Groups live in `email_groups` in `config/brief.json`). Both are read-only and local: add your work Google account under System Settings > Internet Accounts with Calendar and Mail switched on. No tokens or API keys; macOS asks once to let `local-ai-calendar` (a tiny Swift helper built by setup) read your calendars, and once to let it read Mail. Test them with `local-ai brief calendar` and `local-ai brief mail`. To limit which ones are used, add `BRIEF_CALENDARS="Name 1,Name 2"` or `BRIEF_MAIL_ACCOUNTS="you@work.com"` (account name or email address) to `~/.local-ai/settings.env`.
 
-**Move to Trash for newsletters.** Each newsletter tab (TLDR, Finextra) has a **Move to Trash** button. It moves only the emails that brief summarised, skips flagged ones, and puts them in Trash (restorable), never deletes them for good; **Undo** moves them back. The button works on the live page at `http://127.0.0.1:8765/` (pin that instead of the file). A small helper serves it (`brief/clear_server.py`, a launchd job): it listens on your Mac only, answers only the brief page, and needs a random key that changes every day. If it isn't running, `scripts/reload-jobs.sh` starts it. The first click asks once to let it control Mail. Change the port with `BRIEF_CLEAR_PORT` in `~/.local-ai/settings.env`.
+**Move to Trash for newsletters.** Each newsletter tab (TLDR, Finextra) has a **Move to Trash** button. It moves only the emails that brief summarised, skips flagged ones, and puts them in Trash (restorable), never deletes them for good; **Undo** moves them back. The button works on the live page at `http://127.0.0.1:8765/` (pin that instead of the file). A small helper serves it (`brief/clear_server.py`, a launchd job): it listens on your Mac only, answers only the brief page, and needs a random key that changes every day. If it isn't running, `local-ai fix` starts it (the watchdog does too). The first click asks once to let it control Mail. Change the port with `BRIEF_CLEAR_PORT` in `~/.local-ai/settings.env`.
 
-**Switch to a better model.** When the scout finds a winner, the Model check card on the live page has a **Switch** button. It loads the new model in oMLX and checks it answers, backs up `~/.config/opencode/opencode.json`, then points OpenCode (coding) or the brief and scout (chat) at it. **Undo** goes back. Your picks live in `~/.local-ai/models.json` and override the champions in `config/scout.json`; `setup.sh` follows them too. The same from Terminal: `scripts/models.sh show`, `scripts/models.sh switch code <repo>`, `scripts/models.sh undo code`. Jan picks its model in its own menu, so after a chat switch choose the new one there.
+**Switch to a better model.** When the scout finds a winner, the Model check card on the live page has a **Switch** button. It loads the new model in oMLX and checks it answers, backs up `~/.config/opencode/opencode.json`, then points OpenCode (coding) or the brief and scout (chat) at it. **Undo** goes back. Your picks live in `~/.local-ai/models.json` and override the champions in `config/scout.json`; `local-ai setup` follows them too. The same from Terminal: `local-ai models show`, `local-ai models switch code <repo>`, `local-ai models undo code`. Jan picks its model in its own menu, so after a chat switch choose the new one there.
 
 ## Memory (Phase 5)
 
@@ -127,14 +129,14 @@ Patrick remembers you in two ways, both on your Mac in `~/.local-ai/memory/`:
 | `memory` | `remember`, `recall`, `forget`, `list_memories` |
 
 ```sh
-scripts/memory.sh import          # import chats now (first run takes a few minutes)
-scripts/memory.sh list            # what it remembers, with ids
-scripts/memory.sh add Prefers short answers with a recommendation first
-scripts/memory.sh forget 12
-scripts/memory.sh search AIOps demo
+local-ai memory import          # import chats now (first run takes a few minutes)
+local-ai memory list            # what it remembers, with ids
+local-ai memory add Prefers short answers with a recommendation first
+local-ai memory forget 12
+local-ai memory search AIOps demo
 ```
 
-Quit and reopen Jan after setup so it loads the memory tools. No fine-tuning is involved; if retrieval ever falls short, a LoRA can come later.
+Quit and reopen Jan after `local-ai setup` so it loads the memory tools. No fine-tuning is involved; if retrieval ever falls short, a LoRA can come later.
 
 ## Security
 

@@ -1,8 +1,8 @@
 """Morning brief: news, summarised by your local chat model, plus brew items.
 
   python brief.py run [--force]   build today's brief now (--force rebuilds it)
-  python brief.py auto            what launchd calls at 09:00 (skips if today's exists,
-                                  and skips Saturday and Sunday)
+  python brief.py auto            weekday run that waits for the network first
+                                  (the watchdog, `local-ai auto`, normally starts `run` itself)
 
 Writes, outside the repo:
   ~/.local-ai/briefs/latest.html             today's brief + the past week (pin this tab)
@@ -187,9 +187,9 @@ def ensure_searxng() -> None:
         pass
     log("SearXNG not answering: starting it")
     try:
-        r = subprocess.run(["/bin/bash", str(REPO / "scripts" / "searxng.sh"), "start"],
+        r = subprocess.run(["/bin/bash", str(REPO / "bin" / "local-ai"), "start", "searxng"],
                            capture_output=True, text=True, timeout=300)
-        log((r.stdout or r.stderr).strip().splitlines()[-1] if (r.stdout or r.stderr).strip() else f"searxng.sh exit {r.returncode}")
+        log((r.stdout or r.stderr).strip().splitlines()[-1] if (r.stdout or r.stderr).strip() else f"local-ai start searxng exit {r.returncode}")
     except Exception as e:
         log(f"could not start SearXNG: {type(e).__name__}: {e}")
 
@@ -359,7 +359,7 @@ def brew_status() -> str:
 
 
 def brew_running() -> bool:
-    return subprocess.run(["pgrep", "-f", "brew-daily.sh"], capture_output=True).returncode == 0
+    return subprocess.run(["pgrep", "-f", "local-ai brew"], capture_output=True).returncode == 0
 
 
 def brew_needs_you(wait_s: int = 1200) -> str:
@@ -436,8 +436,8 @@ def model_check(day: dt.date) -> tuple[str, dict | None]:
         except Exception as e:
             log(f"Switch button skipped: {type(e).__name__}: {e}")
         out += ["Use **Switch** below on the live page, or in Terminal:", "", "```"]
-        out += [f"cd ~/Projects/local-ai && scripts/models.sh switch {r} {o['repo']}" for r, o in offers.items()]
-        out += ["```", "", "`scripts/models.sh undo code` (or `chat`) puts the previous model back.", ""]
+        out += [f"local-ai models switch {r} {o['repo']}" for r, o in offers.items()]
+        out += ["```", "", "`local-ai models undo code` (or `chat`) puts the previous model back.", ""]
     return "\n".join(out), {"mtime": mtime, "day": str(day)}
 
 

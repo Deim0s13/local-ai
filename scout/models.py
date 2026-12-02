@@ -6,7 +6,7 @@
   python models.py undo code|chat            go back to the model you had before
 
 Your picks live in ~/.local-ai/models.json (outside the repo). They override the
-champions in config/scout.json, so the scout, the brief and setup.sh all follow them.
+champions in config/scout.json, so the scout, the brief and local-ai setup all follow them.
 A switch only changes anything once the new model has loaded and answered in oMLX;
 it backs up ~/.config/opencode/opencode.json first. Jan picks its model in its own
 menu, so a chat switch tells you which one to choose there.
