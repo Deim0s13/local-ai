@@ -130,11 +130,13 @@ def preflight(repo: str) -> tuple[str | None, str]:
 
 
 OMLX_APP = Path("/Applications/oMLX.app")
+OMLX_BREW = Path("/opt/homebrew/opt/omlx/libexec")  # Homebrew install
 
 
 def omlx_supports(model_type: str) -> bool:
-    """Does the mlx-lm bundled inside oMLX.app know this model type? True if we can't tell."""
+    """Does the mlx-lm bundled with oMLX (app or Homebrew) know this model type? True if we can't tell."""
     dirs = list(OMLX_APP.glob("Contents/**/site-packages/mlx_lm/models")) if OMLX_APP.exists() else []
+    dirs += list(OMLX_BREW.glob("lib/python*/site-packages/mlx_lm/models")) if OMLX_BREW.exists() else []
     if not dirs:
         return True
     name = model_type.replace("-", "_")
