@@ -51,11 +51,16 @@ jan_proxy_up() { curl -fs --noproxy '*' --max-time 2 "http://127.0.0.1:$JAN_PROX
 scout_busy() { pgrep -f "scout/scout.py (run|gen|gen-omlx)" >/dev/null 2>&1 || [[ "$(launchctl print "gui/$UID_/com.local-ai.model-scout" 2>/dev/null | grep -c 'state = running')" -gt 0 ]]; }
 job_loaded() { launchctl print "gui/$UID_/com.local-ai.$1" >/dev/null 2>&1; }
 
+# ~/.omlx/bin/omlx is a small wrapper that execs the CLI inside oMLX.app, and it outlives the app
+omlx_app() { sed -n "s/^exec '\([^']*\)'.*/\1/p" "$OMLX" 2>/dev/null | head -1; }
+omlx_app_ok() { local t; t="$(omlx_app)"; [[ -z "$t" || -x "$t" ]]; }
+
 start_omlx() {
   omlx_models >/dev/null && return 0
   # the model scout stops oMLX on purpose while it tests; leave it alone then
   scout_busy && { say "oMLX: down while the model scout runs, left alone"; return 0; }
   [[ -x "$OMLX" ]] || { say "oMLX: not installed at $OMLX"; return 1; }
+  omlx_app_ok || { say "oMLX: app missing at $(omlx_app) (reinstall oMLX, then: local-ai start omlx)"; return 1; }
   say "oMLX: starting"
   "$OMLX" start >>"$LOGS/omlx-start.log" 2>&1
   for _ in $(seq 60); do omlx_models >/dev/null && { say "oMLX: up on $OMLX_URL"; return 0; }; sleep 1; done
@@ -138,6 +143,21 @@ online() { curl -s --max-time 5 -o /dev/null https://github.com; }
 done_today() { [[ -f "$STATE/$1-$(date +%F)" ]]; }
 mark_done() { mkdir -p "$STATE"; touch "$STATE/$1-$(date +%F)"; find "$STATE" -type f -mtime +7 -delete 2>/dev/null; }
 
+# Tell Patrick once a day when the brief is stuck, instead of waiting silently all day:
+# straight away if the oMLX app is gone, otherwise after an hour of waiting.
+brief_waiting_notice() {
+  local told="$STATE/brief-told-$(date +%F)" start="$STATE/brief-wait-$(date +%F)" since
+  [[ -f "$told" ]] && return 0
+  mkdir -p "$STATE"; [[ -f "$start" ]] || touch "$start"
+  since="$(stat -f %m "$start" 2>/dev/null || date +%s)"
+  if ! omlx_app_ok; then
+    notify "Morning brief" "Can't run: the oMLX app is missing. Reinstall oMLX, then run: local-ai brief"
+  elif (( $(date +%s) - since > 3600 )); then
+    notify "Morning brief" "Still waiting for oMLX after an hour. Run: local-ai status"
+  else return 0; fi
+  touch "$told"
+}
+
 cmd_auto() {
   # Weekdays only. Quiet unless it has something to do. Log: ~/.local-ai/logs/watchdog.log
   weekend && exit 0
@@ -159,7 +179,11 @@ cmd_auto() {
   fi
   if ! done_today brief; then
     [[ -f "$LOCAL_AI_HOME/briefs/notes/$(date +%F).md" ]] && { mark_done brief; return 0; }
-    omlx_models >/dev/null || { say "$(ts) brief waits: oMLX not up"; return 0; }
+    if ! omlx_models >/dev/null; then
+      say "$(ts) brief waits: oMLX not up"
+      brief_waiting_notice
+      return 0
+    fi
     online || return 0
     say "--- $(ts) online: morning brief"
     "$PY" "$REPO/brief/brief.py" run >>"$LOGS/brief.log" 2>&1
@@ -209,7 +233,9 @@ cmd_status() {
   if models="$(omlx_models)"; then
     ok "oMLX on $OMLX_URL: $("$JQ" -r '[.data[].id] | join(", ")' <<<"$models")"
   else
-    scout_busy && ok "oMLX stopped while the model scout runs" || bad "oMLX not answering on $OMLX_URL"
+    if scout_busy; then ok "oMLX stopped while the model scout runs"
+    elif ! omlx_app_ok; then bad "oMLX app missing at $(omlx_app): reinstall oMLX, then  local-ai start omlx"
+    else bad "oMLX not answering on $OMLX_URL"; fi
   fi
   jan_proxy_up && ok "Jan proxy on 127.0.0.1:$JAN_PROXY_PORT (titles without thinking)" || bad "Jan proxy not answering"
   searxng_up && ok "SearXNG on 127.0.0.1:$SEARXNG_PORT" || bad "SearXNG not answering"
