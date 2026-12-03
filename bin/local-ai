@@ -180,7 +180,8 @@ cmd_auto() {
     done_today brew && say "brew done" || say "brew did not finish (network?), will retry"
   fi
   if ! done_today brief; then
-    [[ -f "$LOCAL_AI_HOME/briefs/notes/$(date +%F).md" ]] && { mark_done brief; return 0; }
+    # a brief written by hand counts, unless it's headlines only (oMLX was down): then redo it
+    [[ -f "$LOCAL_AI_HOME/briefs/notes/$(date +%F).md" && ! -f "$STATE/brief-headlines-only-$(date +%F)" ]] && { mark_done brief; return 0; }
     if ! omlx_models >/dev/null; then
       say "$(ts) brief waits: oMLX not up"
       brief_waiting_notice
@@ -189,7 +190,7 @@ cmd_auto() {
     online || return 0
     say "--- $(ts) online: morning brief"
     "$PY" "$REPO/brief/brief.py" run >>"$LOGS/brief.log" 2>&1
-    if [[ -f "$LOCAL_AI_HOME/briefs/notes/$(date +%F).md" ]]; then mark_done brief; say "brief done"
+    if [[ -f "$LOCAL_AI_HOME/briefs/notes/$(date +%F).md" && ! -f "$STATE/brief-headlines-only-$(date +%F)" ]]; then mark_done brief; say "brief done"
     else say "brief did not finish (network?), will retry"; fi
   fi
 }
