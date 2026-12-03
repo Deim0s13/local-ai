@@ -26,7 +26,9 @@ REPO = Path(__file__).resolve().parent.parent
 HOME = Path(os.environ.get("LOCAL_AI_HOME", Path.home() / ".local-ai")).expanduser()
 STORE = HOME / "models.json"
 OPENCODE = Path.home() / ".config" / "opencode" / "opencode.json"
-OMLX = Path.home() / ".omlx" / "bin" / "omlx"
+OMLX = Path("/opt/homebrew/opt/omlx/bin/omlx")  # a real Homebrew install wins; else the oMLX app's CLI shim
+if not OMLX.exists():
+    OMLX = Path.home() / ".omlx" / "bin" / "omlx"
 OMLX_SETTINGS = Path.home() / ".omlx" / "settings.json"
 OMLX_URL = "http://127.0.0.1:8000"
 ROLES = ("code", "chat")

@@ -36,7 +36,9 @@ TASKS = _TASKFILE["tasks"]
 TASKS_VERSION = _TASKFILE.get("version", 1)
 HOME = Path(os.environ.get("LOCAL_AI_HOME", Path.home() / ".local-ai")).expanduser()
 EVALS = HOME / "evals"
-OMLX = Path.home() / ".omlx" / "bin" / "omlx"
+OMLX = Path("/opt/homebrew/opt/omlx/bin/omlx")  # a real Homebrew install wins; else the oMLX app's CLI shim
+if not OMLX.exists():
+    OMLX = Path.home() / ".omlx" / "bin" / "omlx"
 OMLX_SETTINGS = Path.home() / ".omlx" / "settings.json"
 OMLX_URL = "http://127.0.0.1:8000"
 HF_API = "https://huggingface.co/api"

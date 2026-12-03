@@ -41,7 +41,9 @@ KEEP_PAGES_DAYS = 30
 PROFILE = HOME / "profile" / "about-me.md"
 BREW_SUMMARY = HOME / "logs" / "brew-summary.md"
 SCOUT_LOCK = HOME / "evals" / ".scout.lock"
-OMLX = Path.home() / ".omlx" / "bin" / "omlx"
+OMLX = Path("/opt/homebrew/opt/omlx/bin/omlx")  # a real Homebrew install wins; else the oMLX app's CLI shim
+if not OMLX.exists():
+    OMLX = Path.home() / ".omlx" / "bin" / "omlx"
 OMLX_SETTINGS = Path.home() / ".omlx" / "settings.json"
 OMLX_URL = "http://127.0.0.1:8000"
 SEARXNG_URL = os.environ.get("SEARXNG_URL", "http://127.0.0.1:8888")
@@ -732,9 +734,16 @@ def run(force: bool = False) -> int:
     day = dt.date.today()
     tidy()
     md_path = NOTES / f"{day}.md"
+    # a headlines-only brief (written while oMLX was down) gets redone once oMLX is back
+    partial = HOME / "state" / f"brief-headlines-only-{day}"
     if md_path.exists() and not force:
-        log(f"today's brief already exists: {md_path}")
-        return 0
+        if not partial.exists():
+            log(f"today's brief already exists: {md_path}")
+            return 0
+        if not omlx_ready():
+            log("today's brief is headlines only and oMLX is still down: leaving it")
+            return 0
+        log("today's brief was headlines only and oMLX is back: rebuilding it")
     since = dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=CONFIG.get("hours", 30))
     model_ok = ensure_model()
     if any(sec.get("search") for sec in CONFIG["sections"]):
@@ -776,6 +785,11 @@ def run(force: bool = False) -> int:
         mail = ""
     md = render_md(day, top, sections, brew, model_ok, check, cal, mail, brew_line)
     md_path.write_text(md)
+    if model_ok:
+        partial.unlink(missing_ok=True)
+    else:
+        partial.parent.mkdir(parents=True, exist_ok=True)
+        partial.touch()
     if shown:
         SHOWN.write_text(json.dumps(shown))
     write_pages(day, md)

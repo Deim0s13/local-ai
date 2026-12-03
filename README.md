@@ -51,7 +51,7 @@ The models shown are today's picks; `local-ai models show` gives the current one
 
 ## One command: `local-ai`
 
-Everything runs through `bin/local-ai`. Prerequisites: Homebrew, and oMLX with its models in `~/.omlx`: either the app from its releases page or Homebrew (`brew tap jundot/omlx https://github.com/jundot/omlx && brew install jundot/omlx/omlx`). `local-ai` uses the Homebrew one when both are there, and the daily brew job upgrades and restarts it.
+Everything runs through `bin/local-ai`. Prerequisites: Homebrew, and oMLX with its models in `~/.omlx`: either the app from its releases page or Homebrew (`brew tap jundot/omlx https://github.com/jundot/omlx && brew install jundot/omlx/omlx`). `local-ai` uses the Homebrew one when both are there, and the daily brew job upgrades and restarts it. When switching from the app to Homebrew, run `brew link --overwrite omlx` (the app leaves its own `omlx` launcher in `/opt/homebrew/bin` and `~/.omlx/bin`).
 
 ```sh
 ~/Projects/local-ai/bin/local-ai setup   # first time; safe to re-run. Links `local-ai` into your PATH
