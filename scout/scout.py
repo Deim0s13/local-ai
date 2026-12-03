@@ -36,7 +36,7 @@ TASKS = _TASKFILE["tasks"]
 TASKS_VERSION = _TASKFILE.get("version", 1)
 HOME = Path(os.environ.get("LOCAL_AI_HOME", Path.home() / ".local-ai")).expanduser()
 EVALS = HOME / "evals"
-OMLX = Path("/opt/homebrew/bin/omlx")  # Homebrew install wins; else the oMLX app's CLI shim
+OMLX = Path("/opt/homebrew/opt/omlx/bin/omlx")  # a real Homebrew install wins; else the oMLX app's CLI shim
 if not OMLX.exists():
     OMLX = Path.home() / ".omlx" / "bin" / "omlx"
 OMLX_SETTINGS = Path.home() / ".omlx" / "settings.json"
