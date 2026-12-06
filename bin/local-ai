@@ -142,6 +142,8 @@ cmd_start() {
 
 # --- watchdog: services after wake, and the morning jobs once a network is there --
 online() { curl -s --max-time 5 -o /dev/null https://github.com; }
+# run a command with a time limit in seconds (macOS has no `timeout`); exit 142 when it hits it
+capped() { local s="$1"; shift; /usr/bin/perl -e 'alarm shift; exec @ARGV' "$s" "$@"; }
 done_today() { [[ -f "$STATE/$1-$(date +%F)" ]]; }
 mark_done() { mkdir -p "$STATE"; touch "$STATE/$1-$(date +%F)"; find "$STATE" -type f -mtime +7 -delete 2>/dev/null; }
 
@@ -283,14 +285,19 @@ cmd_brew() {
   # fail fast and are listed in ~/.local-ai/logs/brew-summary.md (and the brief).
   weekend && [[ "$1" != "--force" ]] && exit 0
   export NONINTERACTIVE=1 HOMEBREW_NO_ENV_HINTS=1 HOMEBREW_NO_AUTO_UPDATE=1 SUDO_ASKPASS=/usr/bin/false
-  local log="$LOGS/brew.log" summary="$LOGS/brew-summary.md" run brew now urc rc before after upgraded pending errors pw_hint n
-  run="$(mktemp "${TMPDIR:-/tmp}/brew-daily.XXXXXX")"; trap 'rm -f "$run"' EXIT
+  # Every step has a time limit: a stuck installer or prompt once held up the brief for hours.
+  # Progress goes to ~/.local-ai/logs/brew-current.log while it runs, so a hang shows where.
+  local log="$LOGS/brew.log" summary="$LOGS/brew-summary.md" run brew now urc rc before after upgraded pending errors pw_hint n stuck=""
+  run="$LOGS/brew-current.log"; : >"$run"
   brew="$(command -v brew || echo /opt/homebrew/bin/brew)"; now="$(date '+%Y-%m-%d %H:%M')"
   online || { say "No network: brew skipped"; return 0; }
-  "$brew" update >>"$run" 2>&1 </dev/null; urc=$?
-  before="$("$brew" outdated --greedy --quiet 2>/dev/null </dev/null | sort)"
-  yes | "$brew" upgrade --greedy >>"$run" 2>&1; rc=${PIPESTATUS[1]}
-  after="$("$brew" outdated --greedy --quiet 2>/dev/null </dev/null | sort)"
+  capped 300 "$brew" update >>"$run" 2>&1 </dev/null; urc=$?
+  [[ $urc -eq 142 ]] && stuck="brew update (5 min)"
+  before="$(capped 180 "$brew" outdated --greedy --quiet 2>/dev/null </dev/null | sort)"
+  yes | capped 1500 "$brew" upgrade --greedy >>"$run" 2>&1; rc=${PIPESTATUS[1]}
+  [[ $rc -eq 142 ]] && stuck="${stuck:+$stuck, }brew upgrade (25 min)"
+  [[ -n "$stuck" ]] && echo "Stopped after its time limit: $stuck. The last lines above show what it was stuck on." >>"$run"
+  after="$(capped 180 "$brew" outdated --greedy --quiet 2>/dev/null </dev/null | sort)"
   upgraded="$(comm -23 <(echo "$before") <(echo "$after") | sed '/^$/d')"
   pending="$(sed '/^$/d' <<<"$after")"
   errors="$(grep -E '^(Error|fatal):' "$run" | sort -u | head -8)"
@@ -310,6 +317,7 @@ cmd_brew() {
       echo "## Needs you"; echo "- nothing"
     fi
     echo
+    [[ -n "$stuck" ]] && { echo "## Stopped"; echo "- Hit its time limit: $stuck. Last lines: \`tail -20 $log\`"; echo; }
     [[ -n "$errors" ]] && { echo "## Errors"; sed 's/^/- /' <<<"$errors"; echo; }
     echo "brew update exit code: $urc."
     echo "brew upgrade exit code: $rc. Full log: $log"
@@ -319,7 +327,8 @@ cmd_brew() {
     echo "oMLX upgraded: restarting it" >>"$run"; "$OMLX" restart >>"$LOGS/omlx-start.log" 2>&1
   fi
   { echo "=== $now brew daily (update exit $urc, upgrade exit $rc) ==="; cat "$run"; echo; } >>"$log"
-  # done for today unless the network dropped out under it
+  # done for today unless the network dropped out under it (a run that hit its limit counts as done)
+  [[ -n "$stuck" ]] && { mark_done brew; notify "Brew daily" "Stopped a stuck step: $stuck. See ~/.local-ai/logs/brew-summary.md"; }
   [[ $urc -eq 0 ]] && ! grep -qiE 'Could not resolve|Failed to connect|Connection reset|timed out|curl: \((6|7|28|35|56)\)' "$run" && mark_done brew
   if [[ -n "$pending" ]]; then
     n="$(grep -c . <<<"$pending")"
@@ -330,10 +339,17 @@ cmd_brew() {
 
 # --- brief, scout, models, rag, memory ------------------------------------------
 cmd_brief() {
-  local f
+  local f b
   [[ $# -eq 0 ]] && set -- run
   case "$1" in
-    open) f="$LOCAL_AI_HOME/briefs/latest.html"; brief_up && open "http://127.0.0.1:$BRIEF_PORT/" || { [[ -f "$f" ]] && open "$f" || say "No brief yet"; } ;;
+    open) # a tab with the live page already open (pinned) reloads itself: just bring its browser forward
+      f="$LOCAL_AI_HOME/briefs/latest.html"
+      if brief_up && "$PY" "$REPO/brief/clear_server.py" pinned 2>/dev/null; then
+        b="$("$PY" "$REPO/brief/clear_server.py" browser 2>/dev/null)"
+        [[ -n "$b" ]] && open -b "$b" || say "Brief updated: your open brief tab reloads itself"
+      elif brief_up; then open "http://127.0.0.1:$BRIEF_PORT/"
+      elif [[ -f "$f" ]]; then open "$f"
+      else say "No brief yet"; fi ;;
     last) f="$(ls -1 "$LOCAL_AI_HOME"/briefs/notes/20*.md 2>/dev/null | tail -1)"; [[ -n "$f" ]] && cat "$f" || say "No brief yet" ;;
     mail) need_py; exec "$PY" "$REPO/brief/mail_local.py" ;;
     calendar) need_py; exec "$PY" "$REPO/brief/calendar_local.py" ;;
