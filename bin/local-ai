@@ -355,11 +355,12 @@ cmd_brief() {
     last) f="$(ls -1 "$LOCAL_AI_HOME"/briefs/notes/20*.md 2>/dev/null | tail -1)"; [[ -n "$f" ]] && cat "$f" || say "No brief yet" ;;
     mail) need_py; exec "$PY" "$REPO/brief/mail_local.py" ;;
     calendar) need_py; exec "$PY" "$REPO/brief/calendar_local.py" ;;
+    feeds) need_py; "$PY" "$REPO/brief/brief.py" feeds ;;
     run)
       need_py
       "$PY" "$REPO/brief/brief.py" "$@" 2>&1 | tee -a "$LOGS/brief.log"
       cmd_brief open ;;
-    *) say "usage: local-ai brief [run [--force]|open|last|mail|calendar]"; return 2 ;;
+    *) say "usage: local-ai brief [run [--force]|open|last|mail|calendar|feeds]"; return 2 ;;
   esac
 }
 
@@ -545,7 +546,7 @@ local-ai <command>
   stop omlx|searxng
   setup                  install or update everything (safe to re-run)
 
-  brief [run|open|last|mail|calendar]   morning brief (run --force rebuilds today's)
+  brief [run|open|last|mail|calendar|feeds]   morning brief (run --force rebuilds today's; feeds checks the news feeds)
   models show|switch code|chat <repo>|undo code|chat
   scout discover|run|last              monthly model check
   rag add <folder>|sync|remove|status|search <words>|find <name>

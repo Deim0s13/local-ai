@@ -1,6 +1,7 @@
 """Morning brief: news, summarised by your local chat model, plus brew items.
 
   python brief.py run [--force]   build today's brief now (--force rebuilds it)
+  python brief.py feeds           check every configured feed (dead, quiet, undated)
   python brief.py auto            weekday run that waits for the network first
                                   (the watchdog, `local-ai auto`, normally starts `run` itself)
 
@@ -155,19 +156,27 @@ def _clean(s: str) -> str:
     return re.sub(r"\s+", " ", html.unescape(s)).strip()
 
 
-def read_feed(url: str, since: dt.datetime) -> list[dict]:
+def _get_feed(url: str):
+    """(parsed feed, source name); raises on a network or HTTP error."""
     import feedparser
     import httpx
 
+    r = httpx.get(url, headers={"User-Agent": UA}, timeout=20, follow_redirects=True)
+    r.raise_for_status()
+    feed = feedparser.parse(r.content)
+    source = _clean(feed.feed.get("title", "")) or re.sub(r"^www\.", "", httpx.URL(url).host)
+    return feed, source
+
+
+def read_feed(url: str, since: dt.datetime, limit: int = 0) -> list[dict]:
+    """Entries newer than `since`; with `limit`, only that many of the newest, so one
+    busy feed (arXiv, a big newspaper) can't crowd out the rest of its section."""
     try:
-        r = httpx.get(url, headers={"User-Agent": UA}, timeout=20, follow_redirects=True)
-        r.raise_for_status()
+        feed, source = _get_feed(url)
     except Exception as e:
         code = getattr(getattr(e, "response", None), "status_code", "")
         log(f"feed failed {url}: {type(e).__name__} {code}".rstrip())
         return []
-    feed = feedparser.parse(r.content)
-    source = _clean(feed.feed.get("title", "")) or re.sub(r"^www\.", "", httpx.URL(url).host)
     items = []
     for e in feed.entries:
         when = _when(e)
@@ -175,7 +184,43 @@ def read_feed(url: str, since: dt.datetime) -> list[dict]:
             continue
         items.append({"title": _clean(e.get("title", "")), "url": e["link"], "source": source,
                       "when": when, "snippet": _clean(e.get("summary", ""))[:500]})
-    return items
+    items.sort(key=lambda x: x["when"], reverse=True)
+    return items[:limit] if limit else items
+
+
+def check_feeds(stale_days: int = 60) -> int:
+    """`local-ai brief feeds`: one line per configured feed, so dead or quiet ones are easy to spot."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    now = dt.datetime.now(dt.timezone.utc)
+    jobs = [(sec["name"], url) for sec in CONFIG["sections"] for url in sec.get("feeds", [])]
+
+    def one(job):
+        name, url = job
+        try:
+            feed, source = _get_feed(url)
+        except Exception as e:
+            code = getattr(getattr(e, "response", None), "status_code", "")
+            return "FAIL", name, url, f"{type(e).__name__} {code}".strip()
+        if not feed.entries:
+            return "EMPTY", name, url, f"{source}: no entries right now (arXiv is empty at weekends)"
+        dates = [w for w in (_when(e) for e in feed.entries) if w]
+        if not dates:
+            return "NODATE", name, url, f"{source}: entries have no dates, so the brief skips them"
+        newest = max(dates)
+        week = sum(1 for d in dates if (now - d).days < 7)
+        status = "STALE" if (now - newest).days > stale_days else "ok"
+        return status, name, url, f"{source}: newest {newest:%Y-%m-%d}, {week} in the last 7 days"
+
+    with ThreadPoolExecutor(12) as ex:
+        rows = list(ex.map(one, jobs))
+    bad = 0
+    for status, name, url, note in rows:
+        bad += status not in ("ok", "EMPTY")
+        print(f"{status:6} {name:14} {url}\n       {note}")
+    print(f"\n{len(rows)} feeds, {bad} need a look "
+          f"(FAIL = unreachable, STALE = nothing for {stale_days}+ days, NODATE = undated entries).")
+    return 1 if bad else 0
 
 
 def ensure_searxng() -> None:
@@ -287,7 +332,7 @@ def parse_points(txt: str) -> list[dict]:
     return out
 
 
-def summarise(section: str, items: list[dict]) -> list[dict]:
+def summarise(section: str, items: list[dict], most: int = 5) -> list[dict]:
     """Returns [{headline, summary, refs:[n]}]; falls back to plain headlines."""
     lines = []
     for i, it in enumerate(items, 1):
@@ -295,7 +340,7 @@ def summarise(section: str, items: list[dict]) -> list[dict]:
         lines.append(f"[{i}] {it['title']} ({', '.join(it['sources'])})\n{body[:1800]}")
     prompt = (
         f"Section: {section}. Below are today's stories, numbered.\n"
-        "Pick the 3 to 5 that matter most to this reader. For each, write a short headline and "
+        f"Pick up to {most} that matter most to this reader; fewer is fine, skip minor items. For each, write a short headline and "
         "one or two plain sentences on what happened and why it matters. Use only the text given; "
         "if something is unclear, leave it out.\n"
         'Reply with only JSON: [{"headline": "...", "summary": "...", "refs": [1, 2]}]\n\n'
@@ -312,9 +357,9 @@ def summarise(section: str, items: list[dict]) -> list[dict]:
             break
         out = parse_points(txt)
         if out:
-            return out[:5]
+            return out[:most]
     log(f"summary failed for {section}; using headlines. Model said: {txt[:200]!r}")
-    return [{"headline": it["title"], "summary": "", "refs": [i]} for i, it in enumerate(items[:5], 1)]
+    return [{"headline": it["title"], "summary": "", "refs": [i]} for i, it in enumerate(items[:most], 1)]
 
 
 def overview(sections: list[dict]) -> str:
@@ -748,7 +793,10 @@ def run(force: bool = False) -> int:
             log("today's brief is headlines only and oMLX is still down: leaving it")
             return 0
         log("today's brief was headlines only and oMLX is back: rebuilding it")
-    since = dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=CONFIG.get("hours", 30))
+    hours = CONFIG.get("hours", 30)
+    if day.weekday() == 0:  # Monday: there was no brief at the weekend, so catch up on it
+        hours += CONFIG.get("monday_extra_hours", 48)
+    since = dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=hours)
     model_ok = ensure_model()
     if any(sec.get("search") for sec in CONFIG["sections"]):
         ensure_searxng()
@@ -756,18 +804,21 @@ def run(force: bool = False) -> int:
         log("oMLX not available: writing headlines only")
     sections = []
     for sec in CONFIG["sections"]:
-        items = [it for url in sec.get("feeds", []) for it in read_feed(url, since)]
+        def opt(key, default, sec=sec):  # a section's own setting wins over the top-level one
+            return sec.get(key, CONFIG.get(key, default))
+        most = opt("points", 5)
+        items = [it for url in sec.get("feeds", []) for it in read_feed(url, since, opt("per_feed", 5))]
         if sec.get("search"):
             items += search_news(sec["search"])
-        items = pick(items, CONFIG.get("items_per_section", 6))
+        items = pick(items, opt("items_per_section", 6))
         log(f"{sec['name']}: {len(items)} stories")
         if not items:
             continue
         if model_ok:
-            add_text(items, CONFIG.get("fetch_top", 3))
-            points = summarise(sec["name"], items)
+            add_text(items, opt("fetch_top", 3))
+            points = summarise(sec["name"], items, most)
         else:
-            points = [{"headline": it["title"], "summary": "", "refs": [i]} for i, it in enumerate(items[:5], 1)]
+            points = [{"headline": it["title"], "summary": "", "refs": [i]} for i, it in enumerate(items[:most], 1)]
         sections.append({"name": sec["name"], "items": items, "points": points})
     if not sections:
         log("no news fetched (offline?)")
@@ -839,6 +890,8 @@ def main(argv: list[str]) -> int:
     cmd = argv[0] if argv else "help"
     if cmd == "run":
         return run(force="--force" in argv)
+    if cmd == "feeds":
+        return check_feeds()
     if cmd == "auto":
         if dt.date.today().weekday() >= 5:
             return 0  # weekend: the work Mac is off duty; `run` still works by hand
