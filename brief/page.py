@@ -268,16 +268,27 @@ document.querySelectorAll('.tabs').forEach(t => {
   let i = null; try { i = localStorage.getItem('tab-' + first.dataset.g); } catch (e) {}
   const b = i !== null && t.querySelector('[data-i="' + i + '"]'); if (b && first.dataset.g === 'news') b.click();
 });
+// A saved copy of the page (file://, e.g. a pinned tab from an old notification) turns itself
+// into the live page in the same tab when the brief helper is running. Never opens a new tab.
+const livePort = (document.querySelector('[data-port]') || {dataset: {port: '8765'}}).dataset.port;
+const isLive = p => location.protocol === 'http:' && location.port === p;
+const livePath = () => /latest\.html$/.test(location.pathname) || location.protocol === 'http:' ? ''
+  : 'pages/' + location.pathname.split('/').pop();
+const goLive = () => location.replace('http://127.0.0.1:' + livePort + '/' + livePath());
+const tryLive = () => fetch('http://127.0.0.1:' + livePort + '/ping', {mode: 'no-cors', cache: 'no-store'}).then(goLive);
+if (location.protocol === 'file:') { tryLive().catch(() => {}); setInterval(() => tryLive().catch(() => {}), 60000); }
+const liveButton = text => {
+  const b = document.createElement('button'); b.className = 'cbtn ghost'; b.textContent = text;
+  b.addEventListener('click', e => { e.preventDefault(); tryLive().catch(() => location.reload()); });
+  return b;
+};
 // Move to Trash for newsletter tabs: works on the live page (http://127.0.0.1:<port>/)
 document.querySelectorAll('.clean:not(.swap)').forEach(bar => {
   const d = bar.dataset, btn = bar.querySelector('button'), msg = bar.querySelector('.msg'), small = bar.querySelector('small');
-  const live = location.protocol === 'http:' && location.port === d.port;
-  if (!live) {
-    const path = /latest\.html$/.test(location.pathname) ? '' : 'pages/' + location.pathname.split('/').pop();
+  if (!isLive(d.port)) {
     msg.textContent = 'Want to clear these ' + d.n + ' emails?';
-    small.textContent = 'The button works on the live page, which needs the brief helper running.';
-    const a = document.createElement('a'); a.className = 'cbtn ghost'; a.textContent = 'Open live page';
-    a.href = 'http://127.0.0.1:' + d.port + '/' + path; btn.replaceWith(a); return;
+    small.textContent = 'The brief helper isn\'t answering. Run: local-ai start, then refresh.';
+    btn.replaceWith(liveButton('Refresh')); return;
   }
   const hint = small.textContent;
   const call = action => fetch('/api/' + action, {method: 'POST', headers: {'Content-Type': 'application/json'},
@@ -305,10 +316,9 @@ document.querySelectorAll('.clean:not(.swap)').forEach(bar => {
 // Switch to a better model (and Undo): runs in the background in the brief helper
 document.querySelectorAll('.swap').forEach(bar => {
   const d = bar.dataset, btn = bar.querySelector('button'), msg = bar.querySelector('.msg'), small = bar.querySelector('small');
-  if (!(location.protocol === 'http:' && location.port === d.port)) {
-    small.textContent = 'The Switch button works on the live page, which needs the brief helper running.';
-    const a = document.createElement('a'); a.className = 'cbtn ghost'; a.textContent = 'Open live page';
-    a.href = 'http://127.0.0.1:' + d.port + '/'; btn.replaceWith(a); return;
+  if (!isLive(d.port)) {
+    small.textContent = 'The brief helper isn\'t answering. Run: local-ai start, then refresh.';
+    btn.replaceWith(liveButton('Refresh')); return;
   }
   const hint = small.textContent, ask = msg.textContent;
   const call = action => fetch('/api/model-' + action, {method: 'POST', headers: {'Content-Type': 'application/json'},
