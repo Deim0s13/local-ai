@@ -47,8 +47,7 @@
         "https://www.rnz.co.nz/rss/business.xml",
         "https://www.rba.gov.au/rss/rss-cb-media-releases.xml",
         "https://www.treasury.govt.nz/feeds/publications",
-        "https://www.treasury.govt.nz/feeds/data-charts",
-        "https://www.treasury.govt.nz/feeds/regulatory-impact-statements"
+        "https://www.treasury.govt.nz/feeds/data-charts"
       ]
     },
     {
@@ -91,16 +90,13 @@
         "https://rss.beehiiv.com/feeds/UJIoBuf5BX.xml",
         "https://magazine.sebastianraschka.com/feed",
         "https://llmsresearch.substack.com/feed",
-        "https://buzzrobot.substack.com/feed",
         "https://aievaluation.substack.com/feed",
         "https://machinelearning.substack.com/feed",
         "https://aiweekly.co/feed",
         "https://aiweekly.substack.com/feed",
-        "https://aifordevelopers.substack.com/feed",
         "https://augmentedcoding.dev/feed.xml",
         "https://newsletter.altern.ai/feed",
         "https://www.kdnuggets.com/feed",
-        "https://dataelixir.com/feed/",
         "https://rss.arxiv.org/rss/cs.AI",
         "https://hnrss.org/show"
       ]
@@ -117,7 +113,6 @@
         "https://medium.com/feed/pinterest-engineering",
         "https://eng.lyft.com/feed",
         "https://dropbox.tech/feed",
-        "https://slack.engineering/feed",
         "https://canva.dev/blog/engineering/feed.xml",
         "https://stripe.com/blog/feed.rss",
         "https://shopify.engineering/blog.atom",
@@ -134,8 +129,7 @@
       "fetch_top": 1,
       "feeds": [
         "https://krebsonsecurity.com/feed/",
-        "https://www.bleepingcomputer.com/feed/",
-        "https://security.googleblog.com/atom.xml"
+        "https://www.bleepingcomputer.com/feed/"
       ]
     },
     {

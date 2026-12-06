@@ -50,6 +50,7 @@ OMLX_URL = "http://127.0.0.1:8000"
 SEARXNG_URL = os.environ.get("SEARXNG_URL", "http://127.0.0.1:8888")
 UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "
       "(KHTML, like Gecko) Version/18.0 Safari/605.1.15")
+FEED_UA = "Mozilla/5.0 (compatible; local-ai-brief/1.0; personal RSS reader)"
 
 
 def log(msg: str) -> None:
@@ -161,7 +162,10 @@ def _get_feed(url: str):
     import feedparser
     import httpx
 
-    r = httpx.get(url, headers={"User-Agent": UA}, timeout=20, follow_redirects=True)
+    accept = "application/rss+xml, application/atom+xml, application/xml;q=0.9, text/xml;q=0.9, */*;q=0.8"
+    r = httpx.get(url, headers={"User-Agent": UA, "Accept": accept}, timeout=20, follow_redirects=True)
+    if r.status_code in (403, 406):  # some sites (Guardian, New Scientist) refuse a browser UA from a script
+        r = httpx.get(url, headers={"User-Agent": FEED_UA, "Accept": accept}, timeout=20, follow_redirects=True)
     r.raise_for_status()
     feed = feedparser.parse(r.content)
     source = _clean(feed.feed.get("title", "")) or re.sub(r"^www\.", "", httpx.URL(url).host)
