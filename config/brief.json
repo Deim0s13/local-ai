@@ -24,7 +24,6 @@
       "name": "World",
       "feeds": [
         "https://feeds.bbci.co.uk/news/world/rss.xml",
-        "https://www.theguardian.com/world/rss",
         "https://www.aljazeera.com/xml/rss/all.xml",
         "https://feeds.npr.org/1001/rss.xml",
         "https://www.rnz.co.nz/rss/world.xml"
@@ -34,7 +33,6 @@
       "name": "Business",
       "feeds": [
         "https://feeds.bbci.co.uk/news/business/rss.xml",
-        "https://www.theguardian.com/uk/business/rss",
         "https://www.ft.com/technology?format=rss",
         "https://feeds.bloomberg.com/technology/news.rss"
       ]
@@ -137,7 +135,6 @@
       "points": 3,
       "fetch_top": 1,
       "feeds": [
-        "https://www.newscientist.com/feed/home/",
         "https://www.sciencenews.org/feed",
         "https://www.nasa.gov/news-release/feed/"
       ]
@@ -148,7 +145,6 @@
         "https://www.rnz.co.nz/rss/sport.xml",
         "https://feeds.bbci.co.uk/sport/rss.xml",
         "https://feeds.bbci.co.uk/sport/football/rss.xml",
-        "https://www.theguardian.com/football/rss",
         "https://www.skysports.com/rss/11095"
       ],
       "search": "New Zealand sport results"
