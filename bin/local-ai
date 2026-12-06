@@ -176,24 +176,26 @@ cmd_auto() {
   [[ "$(date +%H:%M)" < "$DAILY_FROM" ]] && return 0
   done_today brew && done_today brief && return 0
   online || return 0
-  if ! done_today brew; then
-    say "--- $(ts) online: brew update and upgrade"
-    cmd_brew --force
-    done_today brew && say "brew done" || say "brew did not finish (network?), will retry"
-  fi
+  # The brief goes first: a big brew upgrade (llvm, casks) can take two hours and must not hold it up.
+  # brew waits until oMLX has the brief done, since upgrading oMLX restarts it.
   if ! done_today brief; then
     # a brief written by hand counts, unless it's headlines only (oMLX was down): then redo it
-    [[ -f "$LOCAL_AI_HOME/briefs/notes/$(date +%F).md" && ! -f "$STATE/brief-headlines-only-$(date +%F)" ]] && { mark_done brief; return 0; }
+    [[ -f "$LOCAL_AI_HOME/briefs/notes/$(date +%F).md" && ! -f "$STATE/brief-headlines-only-$(date +%F)" ]] && mark_done brief
     if ! omlx_models >/dev/null; then
       say "$(ts) brief waits: oMLX not up"
       brief_waiting_notice
-      return 0
+    else
+      say "--- $(ts) online: morning brief"
+      "$PY" "$REPO/brief/brief.py" run >>"$LOGS/brief.log" 2>&1
+      if [[ -f "$LOCAL_AI_HOME/briefs/notes/$(date +%F).md" && ! -f "$STATE/brief-headlines-only-$(date +%F)" ]]; then mark_done brief; say "brief done"
+      else say "brief did not finish (network?), will retry"; fi
     fi
-    online || return 0
-    say "--- $(ts) online: morning brief"
-    "$PY" "$REPO/brief/brief.py" run >>"$LOGS/brief.log" 2>&1
-    if [[ -f "$LOCAL_AI_HOME/briefs/notes/$(date +%F).md" && ! -f "$STATE/brief-headlines-only-$(date +%F)" ]]; then mark_done brief; say "brief done"
-    else say "brief did not finish (network?), will retry"; fi
+  fi
+  online || return 0
+  if ! done_today brew && { done_today brief || ! omlx_models >/dev/null; }; then
+    say "--- $(ts) online: brew update and upgrade"
+    cmd_brew --force
+    done_today brew && say "brew done" || say "brew did not finish (network?), will retry"
   fi
 }
 
@@ -285,7 +287,7 @@ cmd_brew() {
   # fail fast and are listed in ~/.local-ai/logs/brew-summary.md (and the brief).
   weekend && [[ "$1" != "--force" ]] && exit 0
   export NONINTERACTIVE=1 HOMEBREW_NO_ENV_HINTS=1 HOMEBREW_NO_AUTO_UPDATE=1 SUDO_ASKPASS=/usr/bin/false
-  # Every step has a time limit: a stuck installer or prompt once held up the brief for hours.
+  # Every step has a time limit, so a stuck installer or prompt can't hold up the watchdog all day.
   # Progress goes to ~/.local-ai/logs/brew-current.log while it runs, so a hang shows where.
   local log="$LOGS/brew.log" summary="$LOGS/brew-summary.md" run brew now urc rc before after upgraded pending errors pw_hint n stuck=""
   run="$LOGS/brew-current.log"; : >"$run"
@@ -294,8 +296,8 @@ cmd_brew() {
   capped 300 "$brew" update >>"$run" 2>&1 </dev/null; urc=$?
   [[ $urc -eq 142 ]] && stuck="brew update (5 min)"
   before="$(capped 180 "$brew" outdated --greedy --quiet 2>/dev/null </dev/null | sort)"
-  yes | capped 1500 "$brew" upgrade --greedy >>"$run" 2>&1; rc=${PIPESTATUS[1]}
-  [[ $rc -eq 142 ]] && stuck="${stuck:+$stuck, }brew upgrade (25 min)"
+  yes | capped 5400 "$brew" upgrade --greedy >>"$run" 2>&1; rc=${PIPESTATUS[1]}
+  [[ $rc -eq 142 ]] && stuck="${stuck:+$stuck, }brew upgrade (90 min)"
   [[ -n "$stuck" ]] && echo "Stopped after its time limit: $stuck. The last lines above show what it was stuck on." >>"$run"
   after="$(capped 180 "$brew" outdated --greedy --quiet 2>/dev/null </dev/null | sort)"
   upgraded="$(comm -23 <(echo "$before") <(echo "$after") | sed '/^$/d')"

@@ -331,7 +331,7 @@ def overview(sections: list[dict]) -> str:
 def brew_status() -> str:
     """One line on this morning's brew update and upgrade, plus any errors. Call after brew_needs_you()."""
     if not BREW_SUMMARY.exists() or dt.date.fromtimestamp(BREW_SUMMARY.stat().st_mtime) != dt.date.today():
-        return "Homebrew hasn't run yet today."
+        return "Homebrew updates after the brief; you'll get a notification only if something needs you."
     txt = BREW_SUMMARY.read_text()
     when = re.search(r"# Brew daily: \S+ (\d{2}:\d{2})", txt)
     at = f" at {when.group(1)}" if when else ""
