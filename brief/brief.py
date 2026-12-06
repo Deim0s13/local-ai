@@ -653,22 +653,26 @@ def notify(page: Path, text: str) -> None:
         return
     tn = next((p for p in ("/opt/homebrew/bin/terminal-notifier", "/usr/local/bin/terminal-notifier")
                if Path(p).exists()), None)
-    target = page.as_uri()
+    target, pinned, browser = page.as_uri(), False, ""
     try:  # the live page (with working Move to Trash buttons) when its helper is running
-        from clear_server import live_url
+        from clear_server import live_url, page_pinned, default_browser
         import urllib.request
         urllib.request.urlopen(live_url() + "ping", timeout=2)
         target = live_url()
+        # a tab with the live page is open (e.g. pinned): it reloads itself, so don't open another
+        pinned, browser = page_pinned(), default_browser()
     except Exception:
         pass
-    if tn:  # clicking the notification opens the page
-        subprocess.run([tn, "-title", "Morning brief", "-message", text, "-open", target,
+    if tn:  # clicking the notification brings the browser forward, or opens the page
+        click = ["-activate", browser] if pinned and browser else ["-open", target]
+        subprocess.run([tn, "-title", "Morning brief", "-message", text, *click,
                         "-group", "local-ai-brief"], capture_output=True)
-    else:  # a plain notification can't open anything on click, so open the page itself
+    else:  # a plain notification can't open anything on click
         text = text.replace('"', "'")
         subprocess.run(["/usr/bin/osascript", "-e",
                         f'display notification "{text}" with title "Morning brief"'], capture_output=True)
-        subprocess.run(["/usr/bin/open", str(page)], capture_output=True)
+        if not pinned:
+            subprocess.run(["/usr/bin/open", str(page)], capture_output=True)
 
 
 def tidy() -> None:

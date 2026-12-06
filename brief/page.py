@@ -229,7 +229,6 @@ def render_page(md: str, title: str, nav, news_names: list[str], icon: str, clea
 
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>{html.escape(title)}</title>
-<meta http-equiv="refresh" content="3600">
 {icon}
 <style>{CSS}</style></head><body>
 <header><div class="in">
@@ -248,6 +247,17 @@ def render_page(md: str, title: str, nav, news_names: list[str], icon: str, clea
 
 
 JS = r"""
+// Live page: check every minute (and when the tab comes back into view) for a newer brief,
+// and reload when one lands. Keeps a pinned tab current; past days' pages stay put.
+(() => {
+  if (location.protocol !== 'http:' || !/^\/(latest\.html)?$/.test(location.pathname)) return;
+  let seen = null;
+  const check = () => fetch('/ping?page=1', {cache: 'no-store'}).then(r => r.json()).then(j => {
+    if (seen === null) seen = j.brief; else if (j.brief && j.brief !== seen) location.reload();
+  }).catch(() => {});
+  check(); setInterval(check, 60000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
+})();
 document.querySelectorAll('.tab').forEach(b => b.addEventListener('click', () => {
   const g = b.dataset.g, i = b.dataset.i;
   document.querySelectorAll('[data-g="' + g + '"]').forEach(e => e.classList.toggle('on', e.dataset.i === i));

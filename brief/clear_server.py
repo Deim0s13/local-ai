@@ -16,6 +16,11 @@ Safety:
     backs up your OpenCode config first, and Undo puts the previous model back
 
   python clear_server.py          run the server (launchd keeps it running)
+  python clear_server.py pinned   exit 0 if the live page is open in a browser tab (seen in 4 days)
+  python clear_server.py browser  bundle id of the default web browser (to bring it forward)
+
+The live page checks /ping every minute and reloads itself when a new brief lands, so a
+pinned tab stays current and the brief brings that browser forward instead of opening tabs.
 """
 from __future__ import annotations
 
@@ -48,6 +53,40 @@ def port() -> int:
 
 def live_url() -> str:
     return f"http://127.0.0.1:{port()}/"
+
+
+# ---------------------------------------------------------------- the pinned tab
+SEEN = HOME / "state" / "brief-page-seen"   # touched each time an open live page checks in
+PINNED_DAYS = 4                              # covers a weekend with the Mac asleep
+
+
+def page_pinned(days: float = PINNED_DAYS) -> bool:
+    """True if a browser tab with the live page has checked in recently."""
+    try:
+        return (dt.datetime.now().timestamp() - SEEN.stat().st_mtime) < days * 86400
+    except OSError:
+        return False
+
+
+def default_browser() -> str:
+    """Bundle id of the default browser (macOS LaunchServices), or '' if unknown."""
+    import plistlib
+
+    f = Path.home() / "Library/Preferences/com.apple.LaunchServices/com.apple.launchservices.secure.plist"
+    try:
+        for h in plistlib.loads(f.read_bytes()).get("LSHandlers", []):
+            if h.get("LSHandlerURLScheme") in ("https", "http") and h.get("LSHandlerRoleAll"):
+                return h["LSHandlerRoleAll"]
+    except Exception:
+        pass
+    return ""
+
+
+def brief_stamp() -> int:
+    try:
+        return int((BRIEFS / "latest.html").stat().st_mtime)
+    except OSError:
+        return 0
 
 
 # ---------------------------------------------------------------- state (used by brief.py)
@@ -216,7 +255,10 @@ class Handler(BaseHTTPRequestHandler):
         elif re.fullmatch(r"/pages/\d{4}-\d{2}-\d{2}\.html", path):
             f = BRIEFS / path.lstrip("/")
         elif path == "/ping":
-            return self._json(200, {"ok": True})
+            if "page=1" in self.path:  # the open page checking for a newer brief
+                SEEN.parent.mkdir(parents=True, exist_ok=True)
+                SEEN.touch()
+            return self._json(200, {"ok": True, "brief": brief_stamp()})
         else:
             return self._send(404, b"Not found", "text/plain")
         if not f.exists():
@@ -249,6 +291,11 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main() -> int:
+    if sys.argv[1:] == ["pinned"]:
+        return 0 if page_pinned() else 1
+    if sys.argv[1:] == ["browser"]:
+        print(default_browser())
+        return 0
     srv = ThreadingHTTPServer(("127.0.0.1", port()), Handler)
     print(f"Brief page with its Move to Trash and Switch buttons on {live_url()}", flush=True)
     srv.serve_forever()
