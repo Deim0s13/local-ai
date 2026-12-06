@@ -51,6 +51,8 @@ on run argv
         if mb is not missing value then
           set msgs to (messages of mb whose date received > cutoff)
           repeat with m in msgs
+            -- a message archived, deleted or moved by Gmail sync while we read is gone; skip it
+            try
             set c to ""
             try
               set c to content of m
@@ -66,6 +68,7 @@ on run argv
               set mid to message id of m
             end try
             set out to out & (name of acc) & US & ((date received of m) as «class isot» as string) & US & (sender of m) & US & (subject of m) & US & (read status of m) & US & (flagged status of m) & US & c & US & h & US & mid & RS
+            end try
           end repeat
         end if
       end if
