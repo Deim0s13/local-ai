@@ -1,22 +1,15 @@
 {
-  "_note": "Morning brief sources. Feeds come from the newsbrief app's list (dead Reuters feed dropped, NZ and sport added). 'search' adds SearXNG news results from the last day to fill gaps.",
+  "_note": "Morning brief sources, from Patrick's Newsbrief list (Dec 2026). Each section reads at most 'per_feed' new items per feed, groups near-duplicates, keeps 'items_per_section' and the model writes up to 'points' headlines. Section keys override the top-level ones. TLDR and Finextra come by email (email_groups), so their feeds are left out. Check feeds with: local-ai brief feeds",
   "model": null,
   "hours": 30,
+  "monday_extra_hours": 48,
+  "per_feed": 5,
   "items_per_section": 6,
+  "points": 4,
   "fetch_top": 3,
   "email_groups": [
-    {
-      "name": "TLDR",
-      "from": [
-        "tldr"
-      ]
-    },
-    {
-      "name": "Finextra",
-      "from": [
-        "finextra"
-      ]
-    }
+    {"name": "TLDR", "from": ["tldr"]},
+    {"name": "Finextra", "from": ["finextra"]}
   ],
   "sections": [
     {
@@ -31,37 +24,149 @@
       "name": "World",
       "feeds": [
         "https://feeds.bbci.co.uk/news/world/rss.xml",
+        "https://www.theguardian.com/world/rss",
         "https://www.aljazeera.com/xml/rss/all.xml",
-        "https://www.rnz.co.nz/rss/world.xml",
-        "https://feeds.npr.org/1001/rss.xml"
+        "https://feeds.npr.org/1001/rss.xml",
+        "https://www.rnz.co.nz/rss/world.xml"
       ]
     },
     {
-      "name": "Tech and AI",
+      "name": "Business",
+      "feeds": [
+        "https://feeds.bbci.co.uk/news/business/rss.xml",
+        "https://www.theguardian.com/uk/business/rss",
+        "https://www.ft.com/technology?format=rss",
+        "https://feeds.bloomberg.com/technology/news.rss"
+      ]
+    },
+    {
+      "name": "A/NZ economy",
+      "points": 3,
+      "fetch_top": 1,
+      "feeds": [
+        "https://www.rnz.co.nz/rss/business.xml",
+        "https://www.rba.gov.au/rss/rss-cb-media-releases.xml",
+        "https://www.treasury.govt.nz/feeds/publications",
+        "https://www.treasury.govt.nz/feeds/data-charts",
+        "https://www.treasury.govt.nz/feeds/regulatory-impact-statements"
+      ]
+    },
+    {
+      "name": "Tech",
       "feeds": [
         "https://feeds.arstechnica.com/arstechnica/index",
         "https://www.theverge.com/rss/index.xml",
-        "https://hnrss.org/frontpage",
+        "https://www.wired.com/feed/rss",
         "https://www.technologyreview.com/topnews.rss",
+        "https://hnrss.org/frontpage",
         "https://www.redhat.com/en/rss/blog"
       ],
       "search": "open source AI enterprise news"
     },
     {
-      "name": "Business",
+      "name": "AI",
       "feeds": [
-        "https://www.rnz.co.nz/rss/business.xml",
-        "https://feeds.bbci.co.uk/news/business/rss.xml",
-        "https://feeds.bloomberg.com/technology/news.rss"
+        "https://openai.com/news/rss.xml",
+        "https://blog.google/technology/ai/rss/",
+        "https://huggingface.co/blog/feed.xml",
+        "https://www.technologyreview.com/topic/artificial-intelligence/feed/",
+        "https://insideai.news/feed/",
+        "https://www.marktechpost.com/feed/",
+        "https://alphasignal.ai/feed.xml",
+        "https://rss.beehiiv.com/feeds/2R3C6Bt5wj.xml",
+        "https://rss.beehiiv.com/feeds/N4eCstxvgX.xml",
+        "https://www.bensbites.com/feed",
+        "https://brief.montrealethics.ai/feed"
+      ],
+      "per_feed": 3
+    },
+    {
+      "name": "AI research",
+      "points": 3,
+      "per_feed": 2,
+      "fetch_top": 2,
+      "feeds": [
+        "https://research.google/blog/rss/",
+        "https://importai.substack.com/feed",
+        "https://rss.beehiiv.com/feeds/UJIoBuf5BX.xml",
+        "https://magazine.sebastianraschka.com/feed",
+        "https://llmsresearch.substack.com/feed",
+        "https://buzzrobot.substack.com/feed",
+        "https://aievaluation.substack.com/feed",
+        "https://machinelearning.substack.com/feed",
+        "https://aiweekly.co/feed",
+        "https://aiweekly.substack.com/feed",
+        "https://aifordevelopers.substack.com/feed",
+        "https://augmentedcoding.dev/feed.xml",
+        "https://newsletter.altern.ai/feed",
+        "https://www.kdnuggets.com/feed",
+        "https://dataelixir.com/feed/",
+        "https://rss.arxiv.org/rss/cs.AI",
+        "https://hnrss.org/show"
+      ]
+    },
+    {
+      "name": "Engineering",
+      "points": 3,
+      "per_feed": 2,
+      "fetch_top": 1,
+      "feeds": [
+        "https://engineering.fb.com/feed/",
+        "https://medium.com/feed/netflix-techblog",
+        "https://medium.com/feed/airbnb-engineering",
+        "https://medium.com/feed/pinterest-engineering",
+        "https://eng.lyft.com/feed",
+        "https://dropbox.tech/feed",
+        "https://slack.engineering/feed",
+        "https://canva.dev/blog/engineering/feed.xml",
+        "https://stripe.com/blog/feed.rss",
+        "https://shopify.engineering/blog.atom",
+        "https://engineering.atspotify.com/feed/",
+        "https://innovation.ebayinc.com/stories/rss",
+        "https://www.allthingsdistributed.com/atom.xml",
+        "https://aws.amazon.com/blogs/architecture/feed/",
+        "https://cloudblog.withgoogle.com/rss/"
+      ]
+    },
+    {
+      "name": "Security",
+      "points": 3,
+      "fetch_top": 1,
+      "feeds": [
+        "https://krebsonsecurity.com/feed/",
+        "https://www.bleepingcomputer.com/feed/",
+        "https://security.googleblog.com/atom.xml"
+      ]
+    },
+    {
+      "name": "Science",
+      "points": 3,
+      "fetch_top": 1,
+      "feeds": [
+        "https://www.newscientist.com/feed/home/",
+        "https://www.sciencenews.org/feed",
+        "https://www.nasa.gov/news-release/feed/"
       ]
     },
     {
       "name": "Sport",
       "feeds": [
         "https://www.rnz.co.nz/rss/sport.xml",
-        "https://feeds.bbci.co.uk/sport/rss.xml"
+        "https://feeds.bbci.co.uk/sport/rss.xml",
+        "https://feeds.bbci.co.uk/sport/football/rss.xml",
+        "https://www.theguardian.com/football/rss",
+        "https://www.skysports.com/rss/11095"
       ],
       "search": "New Zealand sport results"
+    },
+    {
+      "name": "Gaming",
+      "points": 2,
+      "fetch_top": 0,
+      "feeds": [
+        "https://www.polygon.com/rss/index.xml",
+        "https://www.rockpapershotgun.com/feed"
+      ]
     }
   ]
 }
