@@ -1,5 +1,5 @@
 {
-  "_note": "Morning brief sources, from Patrick's Newsbrief list (Dec 2026). Each section reads at most 'per_feed' new items per feed, groups near-duplicates, keeps 'items_per_section' and the model writes up to 'points' headlines. Section keys override the top-level ones. TLDR and Finextra come by email (email_groups), so their feeds are left out. Check feeds with: local-ai brief feeds",
+  "_note": "Morning brief sources, from Patrick's Newsbrief list (Dec 2026). Each section reads at most 'per_feed' new items per feed, groups near-duplicates, keeps 'items_per_section' and the model writes up to 'points' headlines. Section keys override the top-level ones. A story found in several sections is shown once, in the first of them listed in 'dedupe_order' (specific topics first). TLDR and Finextra come by email (email_groups), so their feeds are left out. Check feeds with: local-ai brief feeds",
   "model": null,
   "hours": 30,
   "monday_extra_hours": 48,
@@ -7,6 +7,7 @@
   "items_per_section": 6,
   "points": 4,
   "fetch_top": 3,
+  "dedupe_order": ["AI research", "AI", "Security", "Engineering", "Science", "Gaming", "Sport", "Tech", "A/NZ economy", "New Zealand", "Business", "World"],
   "email_groups": [
     {"name": "TLDR", "from": ["tldr"]},
     {"name": "Finextra", "from": ["finextra"]}
