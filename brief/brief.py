@@ -268,21 +268,30 @@ def _words(title: str) -> set[str]:
     return {w for w in re.findall(r"[a-z0-9]+", title.lower()) if len(w) > 3}
 
 
-def pick(items: list[dict], n: int) -> list[dict]:
-    """Group near-duplicate headlines; stories more outlets carry come first."""
+def _same_story(a: set[str], b: set[str]) -> bool:
+    return bool(a) and len(a & b) / max(1, min(len(a), len(b))) >= 0.6
+
+
+def group(items: list[dict]) -> list[dict]:
+    """Group near-duplicate headlines (or the same link); one group per story."""
     groups: list[dict] = []
     for it in sorted(items, key=lambda x: x["when"], reverse=True):
         w = _words(it["title"])
         for g in groups:
-            inter = len(w & g["words"])
-            if w and inter / max(1, min(len(w), len(g["words"]))) >= 0.6:
+            if it["url"] in g["urls"] or _same_story(w, g["words"]):
+                g["urls"].add(it["url"])
                 if it["source"] not in g["sources"]:
                     g["sources"].append(it["source"])
                     g["also"].append(it)
                 break
         else:
-            groups.append({"item": it, "words": w, "sources": [it["source"]], "also": []})
-    groups.sort(key=lambda g: (len(g["sources"]), g["item"]["when"]), reverse=True)
+            groups.append({"item": it, "words": w, "sources": [it["source"]], "also": [], "urls": {it["url"]}})
+    return groups
+
+
+def finish(groups: list[dict], n: int) -> list[dict]:
+    """Stories more outlets carry come first; keep n."""
+    groups = sorted(groups, key=lambda g: (len(g["sources"]), g["item"]["when"]), reverse=True)
     out = []
     for g in groups[:n]:
         it = dict(g["item"])
@@ -290,6 +299,45 @@ def pick(items: list[dict], n: int) -> list[dict]:
         it["links"] = [(x["source"], x["url"]) for x in [g["item"]] + g["also"]]
         out.append(it)
     return out
+
+
+def pick(items: list[dict], n: int) -> list[dict]:
+    return finish(group(items), n)
+
+
+# When a story turns up in more than one section, it stays in the first of these it is in:
+# specific topics before broad ones, so an AI story found by a business feed shows under AI.
+DEDUPE_ORDER = ["AI research", "AI", "Security", "Engineering", "Science", "Gaming", "Sport",
+                "Tech", "A/NZ economy", "New Zealand", "Business", "World"]
+
+
+def dedupe_sections(by_section: dict[str, list[dict]], order: list[str]) -> int:
+    """Keep each story in one section only (in place); its other copies' outlets and links
+    join the kept one. Sections not named in `order` come last, in config order.
+    Returns how many duplicates were removed."""
+    rank = {name: i for i, name in enumerate(order)}
+    names = sorted(by_section, key=lambda n: rank.get(n, len(order)))
+    removed = 0
+    for i, keep_name in enumerate(names):
+        for g in by_section[keep_name]:
+            merged = True
+            while merged:  # a copy merged in can bring a link that matches yet another section
+                merged = False
+                for other in names[i + 1:]:
+                    rest = []
+                    for h in by_section[other]:
+                        if h["urls"] & g["urls"] or _same_story(h["words"], g["words"]):
+                            g["urls"] |= h["urls"]
+                            for x in [h["item"]] + h["also"]:
+                                if x["source"] not in g["sources"]:
+                                    g["sources"].append(x["source"])
+                                    g["also"].append(x)
+                            removed += 1
+                            merged = True
+                        else:
+                            rest.append(h)
+                    by_section[other] = rest
+    return removed
 
 
 def add_text(items: list[dict], top: int) -> None:
@@ -806,20 +854,26 @@ def run(force: bool = False) -> int:
         ensure_searxng()
     if not model_ok:
         log("oMLX not available: writing headlines only")
-    sections = []
+    def opt(sec, key, default):  # a section's own setting wins over the top-level one
+        return sec.get(key, CONFIG.get(key, default))
+    found = {}
     for sec in CONFIG["sections"]:
-        def opt(key, default, sec=sec):  # a section's own setting wins over the top-level one
-            return sec.get(key, CONFIG.get(key, default))
-        most = opt("points", 5)
-        items = [it for url in sec.get("feeds", []) for it in read_feed(url, since, opt("per_feed", 5))]
+        items = [it for url in sec.get("feeds", []) for it in read_feed(url, since, opt(sec, "per_feed", 5))]
         if sec.get("search"):
             items += search_news(sec["search"])
-        items = pick(items, opt("items_per_section", 6))
+        found[sec["name"]] = group(items)
+    dupes = dedupe_sections(found, CONFIG.get("dedupe_order", DEDUPE_ORDER))
+    if dupes:
+        log(f"removed {dupes} stories that were in more than one section")
+    sections = []
+    for sec in CONFIG["sections"]:
+        most = opt(sec, "points", 5)
+        items = finish(found[sec["name"]], opt(sec, "items_per_section", 6))
         log(f"{sec['name']}: {len(items)} stories")
         if not items:
             continue
         if model_ok:
-            add_text(items, opt("fetch_top", 3))
+            add_text(items, opt(sec, "fetch_top", 3))
             points = summarise(sec["name"], items, most)
         else:
             points = [{"headline": it["title"], "summary": "", "refs": [i]} for i, it in enumerate(items[:most], 1)]
