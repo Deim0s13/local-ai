@@ -144,7 +144,19 @@ def omlx_supports(model_type: str) -> bool:
     if not dirs:
         return True
     name = model_type.replace("-", "_")
-    return any((d / f"{name}.py").exists() or (d / name).is_dir() for d in dirs)
+    if any((d / f"{name}.py").exists() or (d / name).is_dir() for d in dirs):
+        return True
+    # oMLX also maps some new types onto other mlx-lm code itself (qwen4_moe -> qwen4_exp in 0.8.5+),
+    # so look for the type's name in oMLX's own model lists too
+    for d in dirs:
+        pkg = d.parent.parent / "omlx"  # site-packages/omlx
+        for f in ("model_settings.py", "model_discovery.py"):
+            try:
+                if f'"{model_type}"' in (pkg / f).read_text(errors="ignore"):
+                    return True
+            except OSError:
+                pass
+    return False
 
 
 def upgrade_mlx_lm() -> None:
@@ -955,6 +967,7 @@ def try_models(terms: list[str]) -> int:
     """Test named models against your current ones now, in evals/try-<date>/ (not the monthly run)."""
     d = EVALS / f"try-{dt.date.today()}"
     d.mkdir(parents=True, exist_ok=True)
+    upgrade_mlx_lm()
     champions = list(dict.fromkeys(CONFIG["champions"].values()))
     cands = []
     for term in terms:
