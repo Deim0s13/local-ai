@@ -964,9 +964,14 @@ def try_models(terms: list[str]) -> int:
             log(f"No MLX build of '{term}' from {', '.join(CONFIG['sources'])}. Pass the full repo name instead.")
             continue
         gb = model_size_gb(m["repo"])
-        if gb and gb > CONFIG["max_model_gb"]:
-            log(f"Skip {m['repo']}: {gb} GB is more than max_model_gb ({CONFIG['max_model_gb']})")
+        # you named it, so the monthly size cap doesn't apply; only what this Mac can load does
+        cap = CONFIG.get("try_max_gb", 36)
+        if gb and gb > cap:
+            log(f"Skip {m['repo']}: {gb} GB is more than try_max_gb ({cap}), too big to load safely")
             continue
+        if gb and gb > CONFIG["max_model_gb"]:
+            log(f"Note: {m['repo']} is {gb} GB, above the monthly limit ({CONFIG['max_model_gb']} GB). "
+                "It can be tested, but it can't sit in memory next to your coding model.")
         runtime, why = preflight(m["repo"])
         if not runtime:
             log(f"Skip {m['repo']}: {why}")

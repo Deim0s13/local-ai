@@ -10,6 +10,7 @@
   ],
   "lookback_days": 45,
   "max_model_gb": 30,
+  "try_max_gb": 36,
   "min_model_gb": 8,
   "max_challengers": 3,
   "backup_challengers": 3,
