@@ -547,7 +547,7 @@ local-ai <command>
   setup                  install or update everything (safe to re-run)
 
   brief [run|open|last|mail|calendar|feeds]   morning brief (run --force rebuilds today's; feeds checks the news feeds)
-  models show|switch code|chat <repo>|undo code|chat
+  models show|switch code|chat|both <repo>|undo code|chat
   scout discover|run|last              monthly model check
   scout try <model>...                 test a named model against yours now
   rag add <folder>|sync|remove|status|search <words>|find <name>

@@ -3,6 +3,7 @@
   python models.py show                      current coding and chat models
   python models.py switch code <repo>        make <repo> your coding model (OpenCode)
   python models.py switch chat <repo>        make <repo> your chat model (brief, scout judge, OpenCode chat)
+  python models.py switch both <repo>        one model for both jobs (saves memory)
   python models.py undo code|chat            go back to the model you had before
 
 Your picks live in ~/.local-ai/models.json (outside the repo). They override the
@@ -170,9 +171,24 @@ def switch(role: str, repo: str, _undo: dict | None = None) -> tuple[bool, str]:
     if role == "code":
         msg += " Restart OpenCode to pick it up."
     else:
-        msg += f" The brief and scout use it now. In Jan, choose {omlx_id(repo)} in the model menu."
+        msg += " The brief and scout use it now. " + JAN_STEPS.format(id=omlx_id(repo))
     log(msg)
     return True, msg
+
+
+JAN_STEPS = ("Jan picks its model itself: quit and reopen Jan, then in Settings > Model Providers > your local "
+             "provider, refresh the model list (or add {id}), switch on Tools for it, and pick it in the chat's model menu.")
+
+
+def switch_both(repo: str) -> tuple[bool, str]:
+    """Same model for coding and chat: load it once, then switch each role."""
+    msgs = []
+    for role in ("chat", "code"):
+        ok, msg = switch(role, repo)
+        if not ok:
+            return False, msg + (" (chat already switched; `local-ai models undo chat` reverts it)" if role == "code" else "")
+        msgs.append(msg)
+    return True, " ".join(msgs)
 
 
 def undo(role: str) -> tuple[bool, str]:
@@ -198,7 +214,9 @@ def main(argv: list[str]) -> int:
         except (OSError, ValueError, KeyError):
             pass
         return 0
-    if cmd == "switch" and len(argv) == 3:
+    if cmd == "switch" and len(argv) == 3 and argv[1] == "both":
+        ok, msg = switch_both(argv[2])
+    elif cmd == "switch" and len(argv) == 3:
         ok, msg = switch(argv[1], argv[2])
     elif cmd == "undo" and len(argv) == 2:
         ok, msg = undo(argv[1])
