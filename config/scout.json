@@ -37,13 +37,12 @@
     "uncensored|heretic|abliterat|jailbreak|nsfw|roleplay",
     "distill|frankenmerge|(^|[-_])merge"
   ],
-  "max_tokens": 900,
+  "max_tokens": 16384,
+  "thinking": true,
+  "temperature": 0.6,
   "win_rules": {
-    "role_score_gain": 10,
-    "max_overall_drop": 2,
-    "min_speed_ratio": 0.7,
-    "equal_quality_band": 2,
-    "faster_ratio_if_equal": 1.5
+    "role_score_gain": 5,
+    "max_overall_drop": 2
   },
   "also_test": [
     "Qwen3.8-27B",

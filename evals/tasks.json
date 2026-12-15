@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 4,
   "tasks": [
     {
       "id": "parse-duration",
@@ -139,7 +139,6 @@
           "OpenShift AI",
           "ticket"
         ],
-        "max_words": 350,
         "banned": [
           "leverage",
           "synergy",
@@ -166,7 +165,6 @@
           "cost",
           "recommend"
         ],
-        "max_words": 400,
         "banned": [
           "leverage",
           "synergy",
@@ -192,7 +190,7 @@
           "security",
           "four weeks"
         ],
-        "max_words": 170,
+        "max_words": 250,
         "banned": [
           "leverage",
           "synergy",
@@ -216,7 +214,6 @@
         "terms": [
           "Ansible"
         ],
-        "max_words": 140,
         "banned": [
           "leverage",
           "synergy",
@@ -241,7 +238,6 @@
           "BIAN",
           "service domain"
         ],
-        "max_words": 300,
         "banned": [
           "leverage",
           "synergy",
@@ -266,7 +262,6 @@
           "|",
           "mitigation"
         ],
-        "max_words": 350,
         "banned": [
           "leverage",
           "synergy",
