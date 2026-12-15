@@ -125,7 +125,7 @@ Once a month the scout looks for new open-weight MLX models (mlx-community, lmst
 
 The **coding** score picks your coding model. The **all-round** score (the average of reasoning, knowledge, research, tools and writing) picks your chat model, because that one has to handle any question you throw at it. When the test set changes, models tested before get tested again.
 
-It records quality, speed and memory in `~/.local-ai/evals/<month>/scorecard.md`. The results show up in the next morning brief. You get a notification only when a challenger clearly wins; it never switches models by itself. Challengers that lose are deleted again, to save disk.
+Quality decides, not speed: models think before they answer (thinking on, up to 16k tokens per answer), and a challenger wins on a gain of 5+ points in its role's score without losing more than 2 overall. Speed and memory are shown for information. It records all of this in `~/.local-ai/evals/<month>/scorecard.md`. The results show up in the next morning brief. You get a notification only when a challenger clearly wins; it never switches models by itself. Challengers that lose are deleted again, to save disk.
 
 It runs by itself on weekdays only (never Saturday or Sunday; it waits for Monday), because it stops oMLX while it tests: overnight (00:00 to 06:00), or otherwise the next time the Mac is on power and idle for 15 minutes. Before it starts, a dialog asks **Run now** or **Not today**. If nobody answers within 10 minutes it runs anyway. If you come back mid-run without having said "Run now", it stops, restarts oMLX, and picks up where it left off at the next idle moment. While it runs it uses `caffeinate` so the Mac does not sleep halfway, and lets go as soon as it finishes.
 
@@ -137,7 +137,7 @@ sudo pmset repeat wakeorpoweron MTWRF 02:00:00
 
 ```sh
 local-ai scout discover   # what's new, no downloads
-local-ai scout run        # run now (30-60 min)
+local-ai scout run        # run now (a few hours with thinking on)
 local-ai scout last       # latest scorecard
 local-ai scout try Qwen4-35B-A3B   # test a named model against yours right now
 ```

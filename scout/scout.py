@@ -45,7 +45,13 @@ OMLX_SETTINGS = Path.home() / ".omlx" / "settings.json"
 OMLX_URL = "http://127.0.0.1:8000"
 HF_API = "https://huggingface.co/api"
 os.environ.setdefault("HF_HUB_VERBOSITY", "error")  # no "unauthenticated requests" nag; no token needed
-SYSTEM = "You are a concise, practical assistant for an enterprise architect. Use plain language."
+SYSTEM = ("You are a knowledgeable, practical assistant for an enterprise architect. "
+          "Be accurate and complete; go into detail where it helps. Use plain language.")
+# quality over speed: models think before answering and get a generous budget
+THINKING = CONFIG.get("thinking", True)
+TEMPERATURE = CONFIG.get("temperature", 0.6)
+GEN_SETTINGS = {"thinking": THINKING, "max_tokens": CONFIG["max_tokens"], "temperature": TEMPERATURE,
+                "system": SYSTEM}
 
 
 def log(msg: str) -> None:
@@ -364,12 +370,18 @@ def discover() -> list[dict]:
 
 # ---------------------------------------------------------------- generate (one model per process)
 def strip_think(text: str) -> str:
-    return re.sub(r"<think>.*?(</think>|$)", "", text or "", flags=re.S).strip()
+    """The answer without its reasoning. Templates often put <think> in the prompt,
+    so the output can start mid-thought and only show the closing tag."""
+    text = text or ""
+    if "</think>" in text:
+        text = text.rsplit("</think>", 1)[1]
+    return re.sub(r"<think>.*?(</think>|$)", "", text, flags=re.S).strip()
 
 
 def gen(repo: str, out: Path) -> int:
     import mlx.core as mx
     from mlx_lm import load, stream_generate
+    from mlx_lm.sample_utils import make_sampler
 
     t0 = time.time()
     model, tok = load(repo)
@@ -380,7 +392,7 @@ def gen(repo: str, out: Path) -> int:
         extra = {"tools": task["tools"]} if task.get("tools") else {}
         try:
             prompt = tok.apply_chat_template(msgs, add_generation_prompt=True, tokenize=False,
-                                             enable_thinking=False, **extra)
+                                             enable_thinking=THINKING, **extra)
         except TypeError:
             try:
                 prompt = tok.apply_chat_template(msgs, add_generation_prompt=True, tokenize=False, **extra)
@@ -391,7 +403,8 @@ def gen(repo: str, out: Path) -> int:
                 prompt = tok.apply_chat_template(msgs, add_generation_prompt=True, tokenize=False)
         text, last = "", None
         start = time.time()
-        for resp in stream_generate(model, tok, prompt, max_tokens=CONFIG["max_tokens"]):
+        sampler = make_sampler(temp=TEMPERATURE, top_p=0.95)
+        for resp in stream_generate(model, tok, prompt, max_tokens=CONFIG["max_tokens"], sampler=sampler):
             text += resp.text
             last = resp
         results.append({"id": task["id"], "output": strip_think(text),
@@ -403,7 +416,7 @@ def gen(repo: str, out: Path) -> int:
         "repo": repo, "load_seconds": load_s,
         "peak_memory_gb": round(mx.get_peak_memory() / 1e9, 1),
         "median_tps": sorted(tps)[len(tps) // 2] if tps else 0,
-        "results": results}, indent=2))
+        "settings": GEN_SETTINGS, "results": results}, indent=2))
     return 0
 
 
@@ -439,12 +452,12 @@ def gen_omlx(repo: str, out: Path) -> int:
         results, tps, load_s = [], [], None
         for task in TASKS:
             start = time.time()
-            req = {"model": mid, "max_tokens": CONFIG["max_tokens"], "temperature": 0.7,
-                   "chat_template_kwargs": {"enable_thinking": False},
+            req = {"model": mid, "max_tokens": CONFIG["max_tokens"], "temperature": TEMPERATURE, "top_p": 0.95,
+                   "chat_template_kwargs": {"enable_thinking": THINKING},
                    "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": task["prompt"]}]}
             if task.get("tools"):
                 req["tools"] = task["tools"]
-            r = httpx.post(f"{OMLX_URL}/v1/chat/completions", headers=hdr, timeout=900, json=req)
+            r = httpx.post(f"{OMLX_URL}/v1/chat/completions", headers=hdr, timeout=3600, json=req)
             if r.status_code >= 400:
                 # oMLX says why in the body (e.g. "Model type flint not supported")
                 print(f"RuntimeError: oMLX {r.status_code}: {r.text[:1000]}", file=sys.stderr)
@@ -466,7 +479,7 @@ def gen_omlx(repo: str, out: Path) -> int:
             "repo": repo, "runtime": "omlx", "load_seconds": load_s or 0,
             "peak_memory_gb": gb,  # model size; oMLX doesn't report peak memory
             "median_tps": sorted(tps[1:] or tps)[len(tps[1:] or tps) // 2] if tps else 0,
-            "results": results}, indent=2))
+            "settings": GEN_SETTINGS, "results": results}, indent=2))
         return 0
     finally:
         subprocess.run([str(OMLX), "stop"], capture_output=True)
@@ -514,18 +527,19 @@ def judge(task: dict, answer: str, judge_model: str, key: str) -> float | None:
 
     prompt = (
         "You are grading an answer for an experienced enterprise architect audience.\n"
-        "Score it from 1 to 5 for accuracy, practical usefulness, structure and plain, concise language "
-        "(5 = excellent, would send as is; 1 = wrong or unusable).\n"
+        "Score it from 1 to 5 for accuracy, depth, practical usefulness, structure and plain language, "
+        "and for following any length or format the task asks for "
+        "(5 = excellent, would send as is; 1 = wrong or unusable). Length on its own is not a fault.\n"
         'Reply with one line of JSON and nothing else, for example: {"score": 4, "reason": "clear but misses costs"}\n\n'
-        f"TASK:\n{task['prompt']}\n\nANSWER:\n{answer[:6000]}"
+        f"TASK:\n{task['prompt']}\n\nANSWER:\n{answer[:24000]}"
     )
     txt = ""
     for attempt in (1, 2):
         try:
-            r = httpx.post(f"{OMLX_URL}/v1/chat/completions", timeout=300,
+            r = httpx.post(f"{OMLX_URL}/v1/chat/completions", timeout=1800,
                            headers={"Authorization": f"Bearer {key}"} if key else {},
-                           json={"model": judge_model, "temperature": 0, "max_tokens": 200 * attempt,
-                                 "chat_template_kwargs": {"enable_thinking": False},
+                           json={"model": judge_model, "temperature": 0, "max_tokens": 4096 * attempt,
+                                 "chat_template_kwargs": {"enable_thinking": THINKING},
                                  "messages": [{"role": "user", "content": prompt if attempt == 1 else
                                                prompt + "\n\nAnswer with only the score, a digit from 1 to 5."}]})
             r.raise_for_status()
@@ -576,10 +590,11 @@ def score_task(task: dict, out: str, judge_fn=None) -> float:
         return 1.0 if len(lines) == c["count"] and all(x.startswith("- ") for x in lines) else 0.0
     if t == "rubric":
         words = len(out.split())
-        length = 1.0 if words <= c["max_words"] else (0.5 if words <= 1.3 * c["max_words"] else 0.0)
-        terms = sum(_has(out, x) for x in c["terms"]) / len(c["terms"])
-        clean = 0.0 if any(b in out.lower() for b in c["banned"]) else 1.0
-        checks = (length + terms + clean) / 3
+        parts = [sum(_has(out, x) for x in c["terms"]) / len(c["terms"]),
+                 0.0 if any(b in out.lower() for b in c["banned"]) else 1.0]
+        if c.get("max_words"):  # only where the task itself asks for a length
+            parts.append(1.0 if words <= c["max_words"] else (0.5 if words <= 1.3 * c["max_words"] else 0.0))
+        checks = sum(parts) / len(parts)
         j = judge_fn(task, out) if judge_fn else None
         return checks if j is None else 0.5 * checks + 0.5 * j
     raise ValueError(t)
@@ -625,11 +640,11 @@ def verdict(ch: dict, champ: dict, role: str) -> tuple[bool, str]:
     gain = ch["categories"].get(cat, 0) - champ["categories"].get(cat, 0)
     drop = champ["overall"] - ch["overall"]
     speed = ch["median_tps"] / champ["median_tps"] if champ["median_tps"] else 1.0
-    if gain >= w["role_score_gain"] and drop <= w["max_overall_drop"] and speed >= w["min_speed_ratio"]:
-        return True, f"{cat} +{gain:.0f} points, overall {ch['overall'] - champ['overall']:+.0f}, speed x{speed:.2f}"
-    if abs(ch["overall"] - champ["overall"]) <= w["equal_quality_band"] and speed >= w["faster_ratio_if_equal"]:
-        return True, f"same quality, {speed:.1f}x faster"
-    return False, f"{cat} {gain:+.0f}, overall {ch['overall'] - champ['overall']:+.0f}, speed x{speed:.2f}"
+    # quality decides; speed is shown for information only
+    why = f"{cat} {gain:+.1f}, overall {ch['overall'] - champ['overall']:+.1f}, speed x{speed:.2f}"
+    if gain >= w["role_score_gain"] and drop <= w["max_overall_drop"]:
+        return True, why
+    return False, why
 
 
 def omlx_id(repo: str) -> str:
@@ -751,12 +766,13 @@ def user_back(watch: bool) -> bool:
 
 
 def gen_complete(f: Path) -> bool:
-    """Answers exist for every task in the current test set."""
+    """Answers exist for every task in the current test set, made with the current settings."""
     try:
-        have = {r["id"] for r in json.loads(f.read_text())["results"]}
+        g = json.loads(f.read_text())
+        have = {r["id"] for r in g["results"]}
     except (OSError, ValueError, KeyError):
         return False
-    return have >= {t["id"] for t in TASKS}
+    return have >= {t["id"] for t in TASKS} and g.get("settings") == GEN_SETTINGS
 
 
 def skipped_list(d: Path) -> list[dict]:
@@ -1040,7 +1056,7 @@ def ask() -> str:
     """Ask before starting. Returns "run", "skip" or "timeout"."""
     script = (
         'display dialog "The monthly model scout wants to run now. It stops your '
-        'local models for 30-60 minutes. If you don\'t answer within 10 minutes '
+        'local models for a few hours. If you don\'t answer within 10 minutes '
         'it runs anyway." with title "Model scout" buttons {"Not today", "Run now"} '
         f'default button "Run now" giving up after {ASK_TIMEOUT_S}'
     )
