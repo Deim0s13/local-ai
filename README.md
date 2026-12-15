@@ -113,14 +113,14 @@ Then ask Jan or OpenCode things like "search the web for the latest OpenShift AI
 
 ## Monthly model scout
 
-Once a month the scout looks for new open-weight MLX models (mlx-community, lmstudio-community and unsloth) that fit in 30 GB. It tests up to three of them against your champions on a 40-task set (`evals/tasks.json`):
+Once a month the scout looks for new open-weight MLX models (mlx-community, lmstudio-community and unsloth) that fit in 30 GB. It tests up to three of them against your champions on a 51-task set (`evals/tasks.json`):
 
-- coding: 8 tasks checked by unit tests
-- reasoning: 7 puzzles and calculations with one right answer (times, time zones, percentages, scheduling)
+- coding: 10 tasks checked by unit tests, including an expression parser and a dependency sort
+- reasoning: 12 puzzles and calculations with one right answer (times, time zones, percentages, scheduling, working days, probability, logic, capacity)
 - knowledge: 6 factual questions
-- research: 6 tasks that answer from passages, including two conflicting sources and a three-note synthesis
+- research: 8 tasks that answer from passages, including conflicting sources, a three-note synthesis, a vendor cost comparison and dated policy versions
 - tools: 5 tasks where it must pick the right tool (web search, fetch a page, remember) with the right arguments, or answer without one
-- Red Hat and architecture writing: 6 tasks checked by a rubric plus a judge score from the chat champion
+- Red Hat and architecture writing: 8 tasks (including an exec rewrite and a respectful push-back) checked by a rubric plus a judge score from the chat champion
 - format: 2 tasks checking exact output shape
 
 The **coding** score picks your coding model. The **all-round** score (the average of reasoning, knowledge, research, tools and writing) picks your chat model, because that one has to handle any question you throw at it. When the test set changes, models tested before get tested again.
@@ -139,7 +139,10 @@ sudo pmset repeat wakeorpoweron MTWRF 02:00:00
 local-ai scout discover   # what's new, no downloads
 local-ai scout run        # run now (30-60 min)
 local-ai scout last       # latest scorecard
+local-ai scout try Qwen4-35B-A3B   # test a named model against yours right now
 ```
+
+`scout try` takes a model name (it picks the most popular 4-bit MLX build) or a full Hugging Face repo. It runs the same tests on that model and your current chat and coding models, then writes `~/.local-ai/evals/try-<date>/scorecard.md` and `answers.md`, the writing answers side by side and blind (Model A, B, C) with the key at the bottom, so you can judge output quality yourself. oMLX is stopped while it runs and comes back after. It doesn't count as the monthly run.
 
 Where candidates come from, best first: models you name in `also_test` in `config/scout.json`; [llmfit](https://github.com/AlexsJones/llmfit)'s picks for this Mac per workload (coding, chat, reasoning), if it's installed (`brew install llmfit`, MIT); and the most popular new uploads from the last 45 days. Only one size of each model is tested, and uncensored fine-tunes and merges are left out.
 
