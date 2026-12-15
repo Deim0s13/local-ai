@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "tasks": [
     {
       "id": "parse-duration",
@@ -873,6 +873,181 @@
             "leaves support",
             "out of support"
           ]
+        ]
+      }
+    },
+    {
+      "id": "calc-expr",
+      "category": "coding",
+      "prompt": "Write a function calc(expr: str) -> float that evaluates arithmetic with + - * /, parentheses, unary minus and decimals, with normal precedence. Do not use eval, exec or any parser library. Raise ValueError on malformed input.\n\nReturn only one Python code block that defines `calc`. No explanation.",
+      "check": {
+        "type": "python_tests",
+        "tests": "#--tests--\nsrc = open(__file__).read().split('#--tests--')[0]\nassert ('ev' + 'al(') not in src and ('ex' + 'ec(') not in src\nassert calc('1 + 2 * 3') == 7\nassert calc('(1 + 2) * 3') == 9\nassert calc('-(2 + 3) * 2') == -10\nassert calc('2 * -3') == -6\nassert abs(calc('7 / 2 - 0.5') - 3.0) < 1e-9\nassert calc('2 - 3 - 4') == -5\nassert calc('8 / 4 / 2') == 1\nassert calc(' ( ( 4 ) ) ') == 4\nfor bad in ['1 +', '(1 + 2', '1 2', '']:\n    try:\n        calc(bad)\n    except ValueError:\n        pass\n    else:\n        raise AssertionError(bad)"
+      }
+    },
+    {
+      "id": "topo-order",
+      "category": "coding",
+      "prompt": "Write a function build_order(deps: dict[str, list[str]]) -> list[str]. deps maps each package to the packages it depends on; a dependency may be missing as a key (treat it as having none). Return an order where every package comes after its dependencies; whenever several packages are ready at the same time, take them in alphabetical order. Raise ValueError naming one package in the cycle if there is a cycle.\n\nReturn only one Python code block that defines `build_order`. No explanation.",
+      "check": {
+        "type": "python_tests",
+        "tests": "assert build_order({'app': ['lib', 'log'], 'lib': ['log'], 'log': []}) == ['log', 'lib', 'app']\nassert build_order({'b': [], 'a': [], 'c': ['b']}) == ['a', 'b', 'c']\nassert build_order({'x': ['y']}) == ['y', 'x']\nassert build_order({}) == []\ntry:\n    build_order({'a': ['b'], 'b': ['c'], 'c': ['a']})\nexcept ValueError as e:\n    assert any(n in str(e) for n in 'abc')\nelse:\n    raise AssertionError('no cycle error')"
+      }
+    },
+    {
+      "id": "working-days",
+      "category": "reasoning",
+      "prompt": "A project starts on Monday 2 March 2026 and needs 15 working days (Monday to Friday). Friday 6 March 2026 is a public holiday, and the start day counts as day 1. On what date is the last working day?\n\nShow brief working if you like, then end with a final line 'Answer: <answer>'.",
+      "check": {
+        "type": "final_answer",
+        "answers": [
+          [
+            "23march",
+            "23mar",
+            "2026-03-23",
+            "23/03",
+            "03/23",
+            "march23"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "two-workers",
+      "category": "reasoning",
+      "prompt": "Alex can finish a job alone in 6 hours and Blair in 4 hours. Alex starts alone and Blair joins exactly 1 hour later; then they work together until done. How many hours after Alex started is the job finished?\n\nShow brief working if you like, then end with a final line 'Answer: <answer>'.",
+      "check": {
+        "type": "final_answer",
+        "answers": [
+          [
+            "3"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "dice-given",
+      "category": "reasoning",
+      "prompt": "Two fair six-sided dice are rolled. Given that at least one die shows a 3, what is the probability that the total is 8? Give an exact fraction.\n\nShow brief working if you like, then end with a final line 'Answer: <answer>'.",
+      "check": {
+        "type": "final_answer",
+        "answers": [
+          [
+            "2/11"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "truth-tellers",
+      "category": "reasoning",
+      "prompt": "Aria, Ben and Cole each either always tell the truth or always lie. Aria says: 'Exactly one of us tells the truth.' Ben says: 'Aria is lying.' Cole says: 'Ben and I are the same type.' How many of them tell the truth, and who is lying?\n\nShow brief working if you like, then end with a final line 'Answer: <number of truth-tellers>, <names of liars>'.",
+      "check": {
+        "type": "final_answer",
+        "answers": [
+          [
+            "2,"
+          ],
+          [
+            "aria"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "pod-capacity",
+      "category": "reasoning",
+      "prompt": "A cluster has 12 worker nodes with 64 GB memory each. 10% of each node is reserved for the system. Every pod needs 6 GB and a pod cannot span nodes. What is the most pods you can run so that all of them still fit if any 2 nodes fail?\n\nShow brief working if you like, then end with a final line 'Answer: <answer>'.",
+      "check": {
+        "type": "final_answer",
+        "answers": [
+          [
+            "90"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "vendor-tco",
+      "category": "research",
+      "prompt": "Answer only from these quotes (fictional), all in NZD.\nVendor A: 40,000 per year with a 10% discount on all yearly fees for a 3-year commitment; one-off setup 15,000.\nVendor B: 35,000 in year 1, rising 5% each year after that; one-off setup 30,000.\nVendor C: 125,000 total for 3 years including setup, but support is extra at 4,000 per year and is required.\n\nWhich vendor has the lowest 3-year total cost, and what is that total? End with a final line 'Answer: <vendor letter> <total as a plain number>'.",
+      "check": {
+        "type": "final_answer",
+        "answers": [
+          [
+            "a",
+            "a123"
+          ],
+          [
+            "123000",
+            "123,000"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "policy-dates",
+      "category": "research",
+      "prompt": "Answer only from these documents (fictional).\nPolicy v1 (January): keep application logs for 90 days.\nPolicy v2 (May): keep logs for 180 days for payment systems and 90 days for everything else.\nMemo (June): Policy v2 takes effect on 1 July; until then v1 applies to everything. Draft v3 (proposed, not approved) would raise payment logs to 365 days.\n\nHow long must payment-system logs be kept on 15 June, and on 15 August? End with a final line 'Answer: <June days>, <August days>'.",
+      "check": {
+        "type": "final_answer",
+        "answers": [
+          [
+            "90,180",
+            "90days,180days"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "exec-rewrite",
+      "category": "architecture",
+      "prompt": "Rewrite this for a bank's COO in under 120 words, keeping every fact and adding nothing:\n\n'So basically the batch thing failed again Tuesday night because the upstream file from the card processor came late (about 3h) and our job doesn't wait, it just runs on whatever is there, which was yesterday's file, so balances were wrong for ~40k customers until about 10am when ops re-ran it. We've asked the processor for an SLA but no answer yet. Fix on our side is a file-arrival check plus an alert, about two sprints.'",
+      "check": {
+        "type": "rubric",
+        "terms": [
+          "40",
+          "10",
+          "SLA",
+          "two sprints"
+        ],
+        "max_words": 120,
+        "banned": [
+          "leverage",
+          "synergy",
+          "cutting-edge",
+          "game-changer",
+          "game changer",
+          "revolutioniz",
+          "seamless",
+          "unlock the power",
+          "in today's fast-paced",
+          "delve"
+        ]
+      }
+    },
+    {
+      "id": "say-no",
+      "category": "architecture",
+      "prompt": "A customer's head of engineering wants to run their production payments database inside Kubernetes on day one of a platform migration. Write a reply that respectfully pushes back, gives two concrete reasons, and offers a better path with a clear first step. Under 200 words.",
+      "check": {
+        "type": "rubric",
+        "terms": [
+          "payments",
+          "first step"
+        ],
+        "max_words": 200,
+        "banned": [
+          "leverage",
+          "synergy",
+          "cutting-edge",
+          "game-changer",
+          "game changer",
+          "revolutioniz",
+          "seamless",
+          "unlock the power",
+          "in today's fast-paced",
+          "delve"
         ]
       }
     }

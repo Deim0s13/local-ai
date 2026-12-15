@@ -2,6 +2,8 @@
 
   python scout.py discover            list new MLX models that fit, no downloads
   python scout.py run [--force]       full run now: discover, test, score, scorecard
+  python scout.py try <name|repo>...  test named models against your current ones now
+                                      (evals/try-<date>/: scorecard.md and a blind answers.md)
   python scout.py auto                what launchd calls every 30 min: runs once a month,
                                       overnight, or when the Mac is idle on power; pauses
                                       and resumes later if you come back mid-run;
@@ -239,6 +241,33 @@ def llmfit_terms() -> list[str]:
     return terms
 
 
+def search_mlx(term: str, why: str, skip: set[str] = frozenset(), prefer: str = "") -> dict | None:
+    """The most downloaded MLX build of <term> from the trusted sources (names with <prefer> first)."""
+    exclude_re = [re.compile(x, re.I) for x in CONFIG.get("exclude_regex", [])]
+    best = None
+    for author in CONFIG["sources"]:
+        try:
+            items = _get(f"{HF_API}/models", {"author": author, "search": term, "sort": "downloads",
+                                              "direction": "-1", "limit": "30"})
+        except Exception:
+            continue
+        for m in items:
+            repo = m.get("id", "")
+            name = repo.lower()
+            if (not repo or repo in skip or "mlx" not in name + " ".join(m.get("tags", [])).lower()
+                    or any(x in name for x in CONFIG["exclude"]) or any(r.search(name) for r in exclude_re)):
+                continue
+            rank = (bool(prefer) and prefer in name, m.get("downloads", 0))
+            if best is None or rank > best[0]:
+                best = (rank, m)
+    if not best:
+        return None
+    best = best[1]
+    return {"repo": best["id"], "created": (best.get("createdAt") or "")[:10],
+            "downloads": best.get("downloads", 0), "likes": best.get("likes", 0),
+            "role": role_of(best["id"]), "source": why}
+
+
 def discover() -> list[dict]:
     """New MLX models from the trusted sources, best first, that plain mlx-lm can run."""
     since = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=CONFIG["lookback_days"])
@@ -278,36 +307,14 @@ def discover() -> list[dict]:
     ranked = sorted(found.values(), key=lambda x: (x["downloads"] + 50 * x["likes"]), reverse=True)
     # models you asked for by name in config "also_test", whatever their age, go first;
     # then llmfit's picks for your hardware and fresh uploads take turns
-    def search_mlx(term: str, why: str) -> dict | None:
-        best = None
-        for author in CONFIG["sources"]:
-            try:
-                items = _get(f"{HF_API}/models", {"author": author, "search": term, "sort": "downloads",
-                                                  "direction": "-1", "limit": "30"})
-            except Exception:
-                continue
-            for m in items:
-                repo = m.get("id", "")
-                name = repo.lower()
-                if (not repo or repo in skip or "mlx" not in name + " ".join(m.get("tags", [])).lower()
-                        or any(x in name for x in CONFIG["exclude"]) or any(r.search(name) for r in exclude_re)):
-                    continue
-                if best is None or m.get("downloads", 0) > best.get("downloads", 0):
-                    best = m
-        if not best:
-            return None
-        return {"repo": best["id"], "created": (best.get("createdAt") or "")[:10],
-                "downloads": best.get("downloads", 0), "likes": best.get("likes", 0),
-                "role": role_of(best["id"]), "source": why}
-
     picks: list[dict] = []
     for term in CONFIG.get("also_test", []):
-        m = search_mlx(term, f"also_test '{term}'")
+        m = search_mlx(term, f"also_test '{term}'", skip)
         if m:
             picks.append(m)
         else:
             log(f"  also_test '{term}': no MLX build found (or already tested)")
-    suggested = [m for t in llmfit_terms() if (m := search_mlx(t, f"llmfit '{t}'"))]
+    suggested = [m for t in llmfit_terms() if (m := search_mlx(t, f"llmfit '{t}'", skip))]
     taken = {m["repo"] for m in picks}
     for a, b in zip_longest(suggested, ranked):
         for m in (a, b):
@@ -766,6 +773,36 @@ def failure_reason(rc: int, errf: Path) -> str:
     return f"failed to load or run ({last[-1][:100]})" if last else "failed to load or run"
 
 
+def gen_one(d: Path, repo: str, runtime: str = "mlx", watch: bool = False) -> str:
+    """Answer the test set with one model in its own process: "ok", "failed" or "interrupted"."""
+    out = d / f"gen-{omlx_id(repo)}.json"
+    log(f"Generating with {repo}")
+    errf = d / ".gen-stderr.txt"
+    with errf.open("w") as ef:
+        cmd = "gen-omlx" if runtime == "omlx" else "gen"
+        proc = subprocess.Popen([sys.executable, __file__, cmd, repo, str(out)], stderr=ef)
+    while proc.poll() is None:
+        time.sleep(20)
+        if user_back(watch):
+            log("You're back: pausing the scout, it will resume when the Mac is idle again")
+            proc.terminate()
+            try:
+                proc.wait(30)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+            out.unlink(missing_ok=True)
+            errf.unlink(missing_ok=True)
+            return "interrupted"
+    status = "ok"
+    if proc.returncode != 0:
+        why = failure_reason(proc.returncode, errf)
+        log(f"  failed: {repo}: {why}")
+        note_skip(d, repo, why)
+        status = "failed"
+    errf.unlink(missing_ok=True)
+    return status
+
+
 def run(force_now: bool = False, watch: bool = False) -> int:
     """watch=True: started because the Mac was idle; stop cleanly if the user returns."""
     d = month_dir()
@@ -826,30 +863,9 @@ def run(force_now: bool = False, watch: bool = False) -> int:
             if user_back(watch):
                 interrupted = True
                 break
-            log(f"Generating with {repo}")
-            errf = d / ".gen-stderr.txt"
-            with errf.open("w") as ef:
-                cmd = "gen-omlx" if runtime_of.get(repo) == "omlx" else "gen"
-                proc = subprocess.Popen([sys.executable, __file__, cmd, repo, str(out)], stderr=ef)
-            while proc.poll() is None:
-                time.sleep(20)
-                if user_back(watch):
-                    log("You're back: pausing the scout, it will resume when the Mac is idle again")
-                    proc.terminate()
-                    try:
-                        proc.wait(30)
-                    except subprocess.TimeoutExpired:
-                        proc.kill()
-                    out.unlink(missing_ok=True)
-                    interrupted = True
-                    break
-            if interrupted:
+            if gen_one(d, repo, runtime_of.get(repo, "mlx"), watch) == "interrupted":
+                interrupted = True
                 break
-            if proc.returncode != 0:
-                why = failure_reason(proc.returncode, errf)
-                log(f"  failed: {repo}: {why}")
-                note_skip(d, repo, why)
-            errf.unlink(missing_ok=True)
     finally:
         if was_running:
             subprocess.run([str(OMLX), "start"], capture_output=True)
@@ -902,6 +918,100 @@ def rescore(month: str) -> list[str]:
     if wins:
         notify(f"A new model beats your champion. See ~/.local-ai/evals/{month}/scorecard.md")
     return wins
+
+
+# ---------------------------------------------------------------- head-to-head on demand
+READ_TASKS = ("synthesis", "conflict-sources")  # plus every writing task, for side-by-side reading
+
+
+def side_by_side(d: Path, repos: list[str]) -> Path:
+    """answers.md: each model's answers to the writing tasks, blind (Model A, B, ...), key at the end."""
+    import random
+
+    gens = {}
+    for r in repos:
+        f = d / f"gen-{omlx_id(r)}.json"
+        if gen_complete(f):
+            gens[r] = {x["id"]: x["output"] for x in json.loads(f.read_text())["results"]}
+    order = list(gens)
+    random.Random(d.name).shuffle(order)
+    label = {r: f"Model {chr(65 + i)}" for i, r in enumerate(order)}
+    lines = [f"# Side by side: {d.name}", "",
+             "Read these blind and note which model you would rather get answers from. "
+             "The key is at the bottom.", ""]
+    for t in TASKS:
+        if t["category"] != "architecture" and t["id"] not in READ_TASKS:
+            continue
+        lines += [f"## {t['id']}", "", "> " + t["prompt"].replace("\n", "\n> "), ""]
+        for r in order:
+            lines += [f"### {label[r]}", "", gens[r].get(t["id"], "(no answer)").strip(), ""]
+    lines += ["---", "", "## Key", ""] + [f"- {label[r]}: {r}" for r in order]
+    out = d / "answers.md"
+    out.write_text("\n".join(lines) + "\n")
+    return out
+
+
+def try_models(terms: list[str]) -> int:
+    """Test named models against your current ones now, in evals/try-<date>/ (not the monthly run)."""
+    d = EVALS / f"try-{dt.date.today()}"
+    d.mkdir(parents=True, exist_ok=True)
+    champions = list(dict.fromkeys(CONFIG["champions"].values()))
+    cands = []
+    for term in terms:
+        m = ({"repo": term, "role": role_of(term), "source": "named"} if "/" in term
+             else search_mlx(term, f"try '{term}'", prefer="4bit"))
+        if not m:
+            log(f"No MLX build of '{term}' from {', '.join(CONFIG['sources'])}. Pass the full repo name instead.")
+            continue
+        gb = model_size_gb(m["repo"])
+        if gb and gb > CONFIG["max_model_gb"]:
+            log(f"Skip {m['repo']}: {gb} GB is more than max_model_gb ({CONFIG['max_model_gb']})")
+            continue
+        runtime, why = preflight(m["repo"])
+        if not runtime:
+            log(f"Skip {m['repo']}: {why}")
+            continue
+        m.update(size_gb=gb or 0, runtime=runtime)
+        log(f"Testing {m['repo']} ({gb} GB, runs on {runtime}) against {', '.join(champions)}")
+        cands.append(m)
+    if not cands:
+        return 1
+    (d / "candidates.json").write_text(json.dumps(cands, indent=2))
+    EVALS.mkdir(parents=True, exist_ok=True)
+    try:
+        if LOCK.exists():
+            os.kill(int(LOCK.read_text() or 0), 0)
+            log("The monthly scout is running right now; try again when it has finished")
+            return 1
+    except (ProcessLookupError, ValueError):
+        pass
+    LOCK.write_text(str(os.getpid()))  # the brief and the monthly run wait while this holds
+    awake = None
+    try:
+        awake = subprocess.Popen(["caffeinate", "-i", "-s", "-w", str(os.getpid())])
+    except OSError:
+        pass
+    was_running = omlx_ready()
+    if was_running:
+        log("Stopping oMLX to free memory (your chat and coding models are offline until this finishes)")
+        subprocess.run([str(OMLX), "stop"], capture_output=True)
+    try:
+        for repo in champions + [c["repo"] for c in cands]:
+            if gen_complete(d / f"gen-{omlx_id(repo)}.json"):
+                continue  # done in an earlier try today
+            gen_one(d, repo, next((c["runtime"] for c in cands if c["repo"] == repo), "mlx"))
+    finally:
+        subprocess.run([str(OMLX), "start"], capture_output=True)
+        for _ in range(120):
+            if omlx_ready():
+                break
+            time.sleep(2)
+        if awake:
+            awake.terminate()
+        LOCK.unlink(missing_ok=True)
+    rescore(d.name)
+    side_by_side(d, champions + [c["repo"] for c in cands])
+    return 0
 
 
 ASK_TIMEOUT_S = 600  # no answer in 10 minutes means "go ahead"
@@ -989,6 +1099,13 @@ def main(argv: list[str]) -> int:
         card = month_dir() / "scorecard.md"
         if rc == 0 and card.exists():
             print("\n" + card.read_text())  # show the result right here, not only in tomorrow's brief
+        return rc
+    if cmd == "try" and len(argv) > 1:
+        rc = try_models(argv[1:])
+        d = EVALS / f"try-{dt.date.today()}"
+        if rc == 0:
+            print("\n" + (d / "scorecard.md").read_text())
+            print(f"Read the answers side by side (blind): {d / 'answers.md'}")
         return rc
     if cmd == "auto":
         return auto()
