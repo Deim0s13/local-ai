@@ -196,6 +196,8 @@ cmd_auto() {
     say "--- $(ts) online: brew update and upgrade"
     cmd_brew --force
     done_today brew && say "brew done" || say "brew did not finish (network?), will retry"
+    # the brief went out first with "Homebrew is updating now": swap in the real result
+    done_today brew && "$PY" "$REPO/brief/brief.py" brew >>"$LOGS/brief.log" 2>&1
   fi
 }
 

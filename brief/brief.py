@@ -1,6 +1,7 @@
 """Morning brief: news, summarised by your local chat model, plus brew items.
 
   python brief.py run [--force]   build today's brief now (--force rebuilds it)
+  python brief.py brew            refresh today's Homebrew line after brew has run
   python brief.py feeds           check every configured feed (dead, quiet, undated)
   python brief.py auto            weekday run that waits for the network first
                                   (the watchdog, `local-ai auto`, normally starts `run` itself)
@@ -118,7 +119,10 @@ def ensure_model(wait_s: int = 3600) -> bool:
 
 
 def strip_think(text: str) -> str:
-    return re.sub(r"<think>.*?(</think>|$)", "", text or "", flags=re.S).strip()
+    text = text or ""
+    if "</think>" in text and "<think>" not in text.split("</think>")[0]:
+        text = text.split("</think>")[-1]  # template opened <think> in the prompt, so only the close shows
+    return re.sub(r"<think>.*?(</think>|$)", "", text, flags=re.S).strip()
 
 
 def ask_model(prompt: str, max_tokens: int = 1200) -> str:
@@ -128,14 +132,25 @@ def ask_model(prompt: str, max_tokens: int = 1200) -> str:
     if PROFILE.exists():
         system += ("\n\nThe reader (match their language and interests, keep it plain):\n"
                    + PROFILE.read_text()[:3000])
-    r = httpx.post(f"{OMLX_URL}/v1/chat/completions", timeout=600,
-                   headers=auth(),
-                   json={"model": chat_model(), "temperature": 0.2, "max_tokens": max_tokens,
-                         "chat_template_kwargs": {"enable_thinking": False},
-                         "messages": [{"role": "system", "content": system},
-                                      {"role": "user", "content": prompt}]})
-    r.raise_for_status()
-    return strip_think(r.json()["choices"][0]["message"]["content"])
+    # Some models (Qwen4) still reason with thinking switched off. If the reasoning eats the whole
+    # budget, the answer comes back empty: give it a much bigger budget rather than losing the section.
+    for budget in (max_tokens, max(max_tokens * 4, 8000)):
+        r = httpx.post(f"{OMLX_URL}/v1/chat/completions", timeout=1200,
+                       headers=auth(),
+                       json={"model": chat_model(), "temperature": 0.2, "max_tokens": budget,
+                             "chat_template_kwargs": {"enable_thinking": False},
+                             "messages": [{"role": "system", "content": system},
+                                          {"role": "user", "content": prompt}]})
+        r.raise_for_status()
+        choice = r.json()["choices"][0]
+        msg = choice.get("message") or {}
+        txt = strip_think(msg.get("content") or "")
+        if txt or choice.get("finish_reason") != "length":
+            return txt
+        thought = len(msg.get("reasoning_content") or msg.get("reasoning") or msg.get("content") or "")
+        log(f"model used all {budget} tokens before answering ({thought} chars of thinking)"
+            + ("; retrying with more room" if budget == max_tokens else ""))
+    return txt
 
 
 # ---------------------------------------------------------------- news
@@ -419,8 +434,9 @@ def overview(sections: list[dict]) -> str:
                         for s in sections for p in s["points"])
     try:
         return ask_model("From these points, write 2 or 3 sentences: what is worth knowing first "
-                         "this morning. Plain text, no list.\n\n" + bullets, max_tokens=300)
-    except Exception:
+                         "this morning. Plain text, no list.\n\n" + bullets, max_tokens=1200)
+    except Exception as e:
+        log(f"overview failed: {type(e).__name__}: {e}")
         return ""
 
 
@@ -428,7 +444,8 @@ def overview(sections: list[dict]) -> str:
 def brew_status() -> str:
     """One line on this morning's brew update and upgrade, plus any errors. Call after brew_needs_you()."""
     if not BREW_SUMMARY.exists() or dt.date.fromtimestamp(BREW_SUMMARY.stat().st_mtime) != dt.date.today():
-        return "Homebrew updates after the brief; you'll get a notification only if something needs you."
+        return ("Homebrew is updating now; this line refreshes itself when it's done, "
+                "and you'll get a notification only if something needs you.")
     txt = BREW_SUMMARY.read_text()
     when = re.search(r"# Brew daily: \S+ (\d{2}:\d{2})", txt)
     at = f" at {when.group(1)}" if when else ""
@@ -590,13 +607,15 @@ def digest(name: str, msgs: list[dict], what: str, limit: int = 20000) -> tuple[
         + text[:limit])
     for attempt in (1, 2):
         try:
-            d = parse_obj(ask_model(prompt, max_tokens=1500 * attempt))
+            txt = ask_model(prompt, max_tokens=2000 * attempt)
+            d = parse_obj(txt)
         except Exception as e:
             log(f"{name} digest failed: {type(e).__name__}: {e}")
             break
         hl = [h for h in d.get("highlights", []) if isinstance(h, dict) and h.get("headline")]
         if d.get("overview") or hl:
             return str(d.get("overview", "")), hl[:8]
+        log(f"{name} digest attempt {attempt}: no usable JSON. Model said: {txt[:200]!r}")
     return "", []
 
 
@@ -922,6 +941,36 @@ def run(force: bool = False) -> int:
     return 0
 
 
+def refresh_brew() -> int:
+    """Rewrite the Homebrew parts of today's brief once brew has finished (the brief runs first).
+    The pinned page notices the new latest.html and reloads itself."""
+    day = dt.date.today()
+    md_path = NOTES / f"{day}.md"
+    if not md_path.exists():
+        log("brew refresh: no brief today yet")
+        return 0
+    md = md_path.read_text()
+    # drop the old Homebrew sections, then put fresh ones back right under the title
+    md = re.sub(r"## (Homebrew|Needs you: Homebrew)\n.*?(?=\n## |\n_Made locally|\n_Headlines only|\Z)\n?", "", md,
+                flags=re.S)
+    needs = brew_needs_you(wait_s=0)
+    fresh = ["## Homebrew", "", brew_status(), ""]
+    if needs:
+        fresh += ["## Needs you: Homebrew", "", needs, ""]
+    title, _, rest = md.partition("\n\n")
+    md = title + "\n\n" + "\n".join(fresh) + "\n" + rest.lstrip("\n")
+    md_path.write_text(md)
+    try:  # keep the page's Move to Trash and Switch buttons, saved when the brief was built
+        from clear_server import page_info
+        CLEAR.clear()
+        CLEAR.update(page_info(day))
+    except Exception as e:
+        log(f"brew refresh: page buttons skipped: {type(e).__name__}: {e}")
+    write_pages(day, md)
+    log("brew refresh: updated today's Homebrew line")
+    return 0
+
+
 def wait_for_network(max_wait: int = 600, step: int = 15) -> bool:
     """launchd often fires the job the moment the Mac wakes, before Wi-Fi is back.
     Wait (up to 10 minutes) until a news host resolves and answers, instead of
@@ -948,6 +997,8 @@ def main(argv: list[str]) -> int:
     cmd = argv[0] if argv else "help"
     if cmd == "run":
         return run(force="--force" in argv)
+    if cmd == "brew":
+        return refresh_brew()
     if cmd == "feeds":
         return check_feeds()
     if cmd == "auto":
