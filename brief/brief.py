@@ -41,6 +41,7 @@ NOTES = BRIEFS / "notes"  # only this folder goes into the docs index
 LATEST = BRIEFS / "latest.html"
 KEEP_PAGES_DAYS = 30
 PROFILE = HOME / "profile" / "about-me.md"
+STYLE = REPO / "config" / "brief-style.md"  # plain-writing rules, adapted from blader/humanizer
 BREW_SUMMARY = HOME / "logs" / "brew-summary.md"
 SCOUT_LOCK = HOME / "evals" / ".scout.lock"
 OMLX = Path("/opt/homebrew/opt/omlx/bin/omlx")  # a real Homebrew install wins; else the oMLX app's CLI shim
@@ -128,7 +129,10 @@ def strip_think(text: str) -> str:
 def ask_model(prompt: str, max_tokens: int = 1200) -> str:
     import httpx
 
-    system = "You write a short, accurate morning news brief. Use only the facts you are given."
+    system = ("You write a short, accurate morning news brief. Use only the facts you are given; "
+              "never add facts from your own knowledge.")
+    if STYLE.exists():
+        system += "\n\n" + STYLE.read_text()
     if PROFILE.exists():
         system += ("\n\nThe reader (match their language and interests, keep it plain):\n"
                    + PROFILE.read_text()[:3000])
@@ -408,8 +412,8 @@ def summarise(section: str, items: list[dict], most: int = 5) -> list[dict]:
     prompt = (
         f"Section: {section}. Below are today's stories, numbered.\n"
         f"Pick up to {most} that matter most to this reader; fewer is fine, skip minor items. For each, write a short headline and "
-        "one or two plain sentences on what happened and why it matters. Use only the text given; "
-        "if something is unclear, leave it out.\n"
+        "one or two plain sentences on what happened and, if the text says, what it means for people. "
+        "Use only the text given; if something is unclear, leave it out.\n"
         'Reply with only JSON: [{"headline": "...", "summary": "...", "refs": [1, 2]}]\n\n'
         + "\n\n".join(lines)
     )
